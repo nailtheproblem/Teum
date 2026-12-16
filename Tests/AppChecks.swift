@@ -168,6 +168,9 @@ struct AppChecks {
         realStart = nil
         for title in ["10 More Minutes", "Take a Break"] {
             select(root, "Preview Reminder")
+            let fields = banners()[0].contentView!.subviews.compactMap { $0 as? NSTextField }
+            precondition(fields.contains { $0.stringValue == "Preview · 45-minute reminder" })
+            precondition(fields.allSatisfy { $0.intrinsicContentSize.width <= $0.bounds.width })
             choose(title)
             precondition(!delegate.session.hasReminded && delegate.session.restEnd == nil)
         }

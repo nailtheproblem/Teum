@@ -115,7 +115,7 @@ final class ReminderView: NSView {
         cup.image = symbol("cup.and.saucer.fill", size: 23)
         cup.contentTintColor = jade
         let heading = label(14, .semibold)
-        heading.stringValue = "\(minutes) minutes at your Mac" + (preview ? " · Preview" : "")
+        heading.stringValue = preview ? "Preview · \(minutes)-minute reminder" : "\(minutes) minutes at your Mac"
         heading.frame = NSRect(x: 59, y: 80, width: 230, height: 20)
         let message = label(12, .regular, secondary: true)
         let extra = Int(FocusSession.extensionLength / 60)
@@ -124,7 +124,7 @@ final class ReminderView: NSView {
         message.frame = NSRect(x: 59, y: 58, width: 245, height: 18)
         let extend = NSButton(title: "\(extra) More Minutes", target: self, action: #selector(keepWorking))
         extend.bezelStyle = .rounded
-        extend.toolTip = "Remind me in \(extra) minutes"
+        extend.toolTip = "Next reminder in \(extra) minutes"
         extend.frame = NSRect(x: 10, y: 10, width: 152, height: 36)
         let rest = NSButton(title: "Take a Break", target: self, action: #selector(beginRest))
         rest.bezelStyle = .rounded
