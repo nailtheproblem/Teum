@@ -1,0 +1,24 @@
+# Build output, screenshots from test runs and local packages
+.build/
+DerivedData/
+dist/
+*.app/
+*.dSYM/
+*.xcresult/
+*.zip
+*.ipa
+
+# Machine-local state and credentials
+.DS_Store
+xcuserdata/
+*.xcuserstate
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.p8
+*.pem
+*.key
+*.cer
+.env
+.env.*
+*.log

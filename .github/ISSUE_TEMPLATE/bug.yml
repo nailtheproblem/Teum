@@ -1,0 +1,27 @@
+name: Bug report
+description: Report a reproducible issue with Teum.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Remove personal task names, notifications and account details before posting.
+        For security or privacy issues, use [private reporting](https://github.com/EunHyeokJung/Teum/security/advisories/new).
+  - type: input
+    id: versions
+    attributes:
+      label: Teum and macOS versions
+      placeholder: Teum 1.7.0, macOS 15.6.1, Apple silicon
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
