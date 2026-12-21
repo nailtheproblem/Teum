@@ -47,15 +47,24 @@ final class MiniTimerView: NSView {
         super.init(frame: NSRect(origin: .zero, size: Self.size))
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel("Teum timer")
-        toolTip = "Click to open the menu or drag to move"
+        translate()
+    }
+
+    func translate() {
+        if let readout {
+            self.readout = nil
+            update(readout)
+        }
+        setAccessibilityLabel(localized("Teum timer", "Teum 타이머"))
+        toolTip = localized("Click to open the menu or drag to move", "클릭하여 메뉴 열기 · 드래그하여 이동")
     }
     required init?(coder: NSCoder) { fatalError("No storyboard") }
 
     func update(_ value: TimerReadout) {
         guard value != readout else { return }
         readout = value
-        setAccessibilityValue((value.phase == .resting ? "Break remaining " : "Desk time ") + value.text)
+        let label = value.phase == .resting ? localized("Break remaining", "남은 휴식 시간") : localized("Desk time", "사용 시간")
+        setAccessibilityValue(label + " " + value.text)
         needsDisplay = true
     }
 

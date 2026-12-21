@@ -10,6 +10,10 @@ struct Tests {
     }
 
     static func main() {
+        testWorkHistory()
+        testTimerHandoff()
+        testConfiguredMinutes()
+        testReminderSequence()
         testFocusAdvice()
         testActivityHours()
         var upgraded = FocusSession()
@@ -273,6 +277,210 @@ struct Tests {
         observe(10, 10)
         check(ledger.today.spans.suffix(2).map(\.seconds) == [10,10], "Never merge work across restarts")
         print("FocusSession: \(checks) checks passed")
+    }
+
+    static func testWorkHistory() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        let history = WorkHistory(directory: folder, calendar: calendar)
+        let midnight = calendar.date(from: DateComponents(year: 2026, month: 11, day: 2))!
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: midnight)!
+        check(midnight.timeIntervalSince(yesterday) == 25 * 3600, "Fall-back day has 25 hours")
+        check(!history.hasDays && history.load(yesterday) == nil && !history.readFailed, "No history on first run")
+        let base = midnight.addingTimeInterval(-30)
+        var ledger = WorkLedger(date: base, calendar: calendar, history: history)
+        var session = FocusSession()
+        func sample(_ seconds: Double, input: Double?) {
+            session.advance(to: seconds, selected: true, inputAt: input)
+            ledger.record(session, date: base.addingTimeInterval(seconds), app: "Zen", inputAt: input)
+        }
+        ledger.choose("Testing")
+        sample(0, input: 0)
+        sample(40, input: 40)
+        let first = history.load(yesterday)!
+        check(first.hours[24]?.work == 30 && first.tasks == ["Testing":30], "Preserve the old task up to midnight")
+        check(first.spans.last?.end == midnight && first.total == 30, "Close past day at local midnight")
+        check(ledger.today.total == 10 && ledger.today.task == nil && session.elapsed == 40, "New day starts with no task")
+        check(history.recordedDates(in: [yesterday, midnight]) == [yesterday], "Show only recorded dates")
+        ledger.clear()
+        check(history.load(yesterday) == first, "Clearing today keeps history")
+        let fresh = WorkHistory(directory: folder, calendar: calendar)
+        check(fresh.load(yesterday) == first && fresh.hasDays, "Read saved activity after restart")
+        try! ledger.clearHistory()
+        check(!history.hasDays, "Clear all saved dates")
+        let old = try! JSONEncoder().encode(first)
+        ledger = WorkLedger(data: old, date: midnight, calendar: calendar, history: history)
+        check(ledger.today.total == 0 && history.load(yesterday) == first, "Migrate a prior checkpoint without replay")
+        history.save(.init(start: midnight))
+        check(history.load(midnight) == nil, "Do not save empty days")
+        ledger = WorkLedger(date: base, calendar: calendar, history: history)
+        session = FocusSession()
+        sample(0, input: 0)
+        sample(10, input: 10)
+        sample(50, input: 10)
+        check(history.load(yesterday)?.total == 30 && ledger.today.total == 20, "Reading time spans midnight")
+        sample(310, input: 10)
+        let adjusted = history.load(yesterday)!
+        check(adjusted.total == 10 && adjusted.hours[24]?.rest == 20, "Correct yesterday's provisional work")
+        check(ledger.today.total == 0 && ledger.today.hours[0]?.rest == 280, "Only the remainder of the break is credited today")
+        sample(320, input: 320)
+        check(history.load(yesterday) == adjusted, "Correct the archived interval once")
+        ledger = WorkLedger(date: base, calendar: calendar, history: history)
+        session = FocusSession()
+        sample(0, input: 0)
+        sample(10, input: 10)
+        session.beginRest()
+        sample(10, input: nil)
+        sample(310, input: 310)
+        check(history.load(yesterday)?.hours[24]?.rest == 20 && ledger.today.hours[0]?.rest == 280,
+              "Split a manual break across midnight")
+        ledger = WorkLedger(date: base, calendar: calendar, history: history)
+        session = FocusSession()
+        sample(0, input: 0)
+        sample(10, input: 10)
+        sample(50, input: 10)
+        try! ledger.clearHistory()
+        sample(310, input: 10)
+        check(!history.hasDays, "Clearing the archive also discards deferred idle corrections")
+        let file = folder.appendingPathComponent("2026-11-01.json")
+        try! Data("broken".utf8).write(to: file)
+        check(history.load(yesterday) == nil && history.readFailed, "Surface unreadable days")
+        try! ledger.clearHistory()
+        check(!history.readFailed && !history.hasDays, "Clear damaged entries")
+    }
+
+    static func testTimerHandoff() {
+        var session = FocusSession()
+        session.resumeAfterUpdate(seconds: 2750, followUpIn: 0)
+        session.resumeAfterUpdate(seconds: 2750, followUpIn: 601)
+        session.resumeAfterUpdate(seconds: 2750, followUpIn: 10)
+        session.resumeAfterUpdate(seconds: Int.max, followUpIn: 300)
+        check(!session.started && !session.hasReminded, "Invalid upgrade arguments cannot manufacture a reminder")
+        session.resumeAfterUpdate(seconds: 76 * 60, followUpIn: 9 * 60)
+        session.resumeAfterUpdate(seconds: 2750, followUpIn: 550)
+        check(session.elapsed == 4560 && session.reminderAt == 5100, "Restore the extended timer only once")
+        check(session.reminderPrompt?.stage == .insistent, "Recover the capped tone from a legacy timer")
+        let now = Calendar.current.startOfDay(for: Date()).addingTimeInterval(3600)
+        var ledger = WorkLedger(date: now)
+        for second in stride(from: 0, through: 540, by: 60) {
+            let t = Double(second)
+            let alert = session.advance(to: t, selected: true, inputAt: t)
+            ledger.record(session, date: now.addingTimeInterval(t), app: "Editor")
+            check(alert == (second == 540), "A restored clock waits for its original deadline")
+        }
+        check(session.reminderPrompt?.minutes == 85 && session.reminderPrompt?.previous == .unanswered,
+              "The next reminder uses actual elapsed time and no assumed click")
+        check(ledger.today.total == 540, "Never replay work recorded by the previous process")
+        session.beginRest()
+        check(session.reminderPrompt == nil && session.reminderAt == session.goal, "Break clears the handoff")
+    }
+
+    static func testConfiguredMinutes() {
+        let language = AppLanguage.current
+        defer { AppLanguage.current = language }
+        for goal in [25, 30, 45, 50, 60, 90] {
+            var session = FocusSession()
+            session.goal = TimeInterval(goal * 60)
+            for minute in 0...(goal + 30) {
+                let t = TimeInterval(minute * 60)
+                let alert = session.advance(to: t, selected: true, inputAt: t)
+                let expected = minute >= goal && (minute - goal).isMultiple(of: 10)
+                check(alert == expected, "Respect the \(goal)-minute goal and ten-minute follow-ups")
+                guard alert else { continue }
+                let prompt = session.reminderPrompt!
+                AppLanguage.current = .korean
+                check(prompt.heading.contains("\(minute)분"), "Korean heading uses elapsed desk minutes")
+                AppLanguage.current = .english
+                check(prompt.heading.contains("\(minute) minutes"), "English heading uses elapsed desk minutes")
+                session.extendFocus()
+            }
+        }
+    }
+
+    static func testReminderSequence() {
+        var s = FocusSession()
+        func workUntilReminder() -> ReminderPrompt {
+            let due = s.time + s.reminderAt - s.elapsed
+            while s.time + 60 < due {
+                let now = s.time + 60
+                check(!s.advance(to: now, selected: true, inputAt: now), "No early follow-up")
+            }
+            check(s.advance(to: due, selected: true, inputAt: due), "Deliver the due prompt")
+            check(!s.advance(to: due, selected: true, inputAt: due), "Same sample cannot advance the tone twice")
+            return s.reminderPrompt!
+        }
+        s.advance(to: 0, selected: true, inputAt: 0)
+        let first = workUntilReminder()
+        check(first.stage == .gentle && first.minutes == 45, "A gentle first reminder")
+        var idle = s
+        for t in stride(from: 2760.0, through: 3240, by: 60) {
+            idle.advance(to: t, selected: true, inputAt: t)
+        }
+        check(!idle.advance(to: 3300, selected: true, inputAt: nil), "Hold a follow-up while counting a possible break")
+        check(idle.nextDelay == 2 && idle.reminderPrompt == first, "An overdue deadline cannot cause a timer loop")
+        var returned = idle
+        check(returned.advance(to: 3360, selected: true, inputAt: 3360), "Return before five minutes releases one prompt")
+        check(returned.reminderPrompt?.minutes == 56 && returned.reminderPrompt?.stage == .nudge
+              && returned.reminderAt == 3960, "Use actual desk time and schedule from delivery")
+        check(!idle.advance(to: 3540, selected: true, inputAt: 3540) && idle.reminderPrompt == nil,
+              "A full idle break cancels the overdue follow-up even on immediate return")
+        let unanswered = workUntilReminder()
+        check(unanswered.stage == .nudge && unanswered.minutes == 55 && unanswered.previous == .unanswered,
+              "An automatic follow-up is not an explicit extension")
+        s.advance(to: 3304, selected: true, inputAt: 3304)
+        s.dismissReminder()
+        check(s.reminderAt == 3900, "Closing keeps the scheduled deadline")
+        s.setPaused(true)
+        s.advance(to: 3604, selected: false, inputAt: nil)
+        s.setPaused(false)
+        s.advance(to: 3604, selected: true, inputAt: 3604)
+        let closed = workUntilReminder()
+        check(closed.stage == .firm && closed.minutes == 65 && closed.previous == .dismissed,
+              "Pause preserves the stage and response without adding desk time")
+        s.advance(to: s.time + 7, selected: true, inputAt: s.time + 7)
+        s.extendFocus()
+        check(s.reminderAt == 4507 && s.reminderPrompt == closed, "Click reschedules without escalating")
+        let extended = workUntilReminder()
+        check(extended.stage == .insistent && extended.minutes == 75 && extended.previous == .extended,
+              "The next reminder remembers the explicit extension")
+        var last = extended
+        for _ in 1...5 {
+            let next = workUntilReminder()
+            check(next.stage == .insistent && next.previous == .unanswered, "Cap the tone and consume each reply once")
+            check(next.message != last.message && next.minutes == last.minutes + 10, "Rotate without increasing frequency")
+            last = next
+        }
+        s.advance(to: s.time + s.idleLimit, selected: true, inputAt: nil)
+        check(s.countdownEnd != nil && s.reminderPrompt == last, "A provisional break preserves the prompt")
+        s.advance(to: s.countdownEnd!, selected: true, inputAt: nil)
+        check(s.reminderPrompt == nil && s.reminderAt == s.goal, "Confirmed idle clears the entire sequence")
+        s.goal = 90 * 60
+        s.advance(to: s.time + 1, selected: true, inputAt: s.time + 1)
+        let longGoal = workUntilReminder()
+        check(longGoal.stage == .gentle && longGoal.minutes == 90 && longGoal.message != first.message,
+              "Long goals also start gently, with a fresh message")
+        s.beginRest()
+        check(s.reminderPrompt == nil, "Manual break clears the sequence")
+        s.goal = 25 * 60
+        s.advance(to: s.restEnd!, selected: true, inputAt: s.restEnd!)
+        let shortGoal = workUntilReminder()
+        check(shortGoal.stage == .gentle && shortGoal.minutes == 25, "Short goals start a new sequence")
+        s.reset()
+        check(s.reminderPrompt == nil && !s.hasReminded, "Reset discards the sequence")
+
+        let language = AppLanguage.current
+        defer { AppLanguage.current = language }
+        for lang in [AppLanguage.korean, .english] {
+            AppLanguage.current = lang
+            for prompt in [first, unanswered, closed, extended] {
+                let messages = ReminderPrompt.Response.allCases.map {
+                    prompt.next(at: prompt.minutes + 10, after: $0).message
+                }
+                check(Set(messages).count == 3, "Different replies warrant different follow-ups in both languages")
+            }
+        }
     }
 
     static func testActivityHours() {

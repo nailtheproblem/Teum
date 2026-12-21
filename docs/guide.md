@@ -2,11 +2,23 @@
 
 [Installation](../README.md#install) · [Do Not Disturb setup](focus.md) · [Development](../CONTRIBUTING.md)
 
+## Language and work apps
+
+Teum opens setup when there is no saved work app list. Choose **System Default**, **한국어** or **English**. Search by app name or bundle identifier, check each work app and review **Selected** before clicking **Get Started**. **Later** closes setup without saving. With no work apps selected, the timer waits.
+
+The sidebar groups installed apps into categories such as **Development**, **Browsers** and **Social & chat**. Teum matches known bundle identifiers and app names, then uses the category supplied by the app. Unrecognized apps appear in **Other**. No category is selected for tracking automatically.
+
+**Select All** and **Deselect All** apply only to visible matches in that category, including when a search is active. Individual checkboxes work across categories. Saved apps that are no longer available keep their names and show an initial in place of the app icon.
+
+Open **Settings…** from the timer menu to change either preference. The window previews the language immediately. **Save** applies both choices to Teum and **Cancel** discards the edits. An existing saved selection, including an empty list, skips setup on relaunch.
+
+Teum scans the user, local and system Applications folders and includes running desktop apps when the picker opens. **Add Another App…** can select apps stored elsewhere. Only selected bundle identifiers and names are saved as preferences.
+
 ## Start and control the timer
 
 Click the menu bar icon or the floating timer to open the same menu. Drag the timer to reposition it. **Move to Top Right** restores its default position. If the menu bar is hidden and **Show Mini Timer** is off, reopen Teum from Applications to bring the timer back.
 
-Choose **Work Apps** to add or remove running apps. **Add Another App…** also lists installed apps that are closed. Input in a selected app starts the timer. **Launch at Login** is off by default.
+Choose **Work Apps** to add or remove running apps. **Manage Work Apps…** opens the full searchable list. Input in a selected app starts the timer. **Launch at Login** is off by default.
 
 | Setting | Behavior |
 | --- | --- |
@@ -15,7 +27,21 @@ Choose **Work Apps** to add or remove running apps. **Add Another App…** also 
 | Take a 5-Minute Break | Start a break immediately. Use End Break to return before the countdown finishes. |
 | Pause Timer | Keep the current desk time until Resume Timer. |
 | Reset Timer | End the current session without deleting today’s work. |
-| Preview Reminder | See the break buttons without changing your session. |
+| Preview Reminder | Try the reminder sequence without changing your session. Click **10 More Minutes** to see the next message immediately. **Take a Break** or the close button ends the preview. |
+
+## When you keep working
+
+The first reminder appears at your chosen goal. With the default setting, Teum starts with a gentle invitation at 45 minutes. At 55 minutes it checks back. At 65 minutes it asks more directly about getting up. From 75 minutes on, it rotates firmer suggestions every ten minutes. A coffee cup, a glass of water, a sneaker and an alarm clock mark the four stages. The banner leaves keyboard focus in your app.
+
+For a 50-minute goal, **Preview Reminder** shows 50, 60, 70 and 80 minutes. Live reminders show the whole minutes actually spent at your desk. If you change the goal after the first reminder, the new goal applies to your next session. Follow-ups still come every ten minutes.
+
+- **10 More Minutes** gives you ten more minutes from the click. The next message can refer to the extra time.
+- **Close** or let the banner disappear to keep the next reminder ten minutes from when the banner appeared. Teum uses different wording for a closed banner and one that timed out.
+- **Take a Break** starts a five-minute countdown. A manual break, a full five minutes without input or a timer reset clears the reminder sequence. Pausing keeps your place.
+
+If a follow-up comes due while the mini timer shows a possible idle break, Teum waits. Return before five minutes and the reminder appears once, showing your actual desk time. A full break cancels it. Teum keeps the last response in memory only.
+
+See the four stages after choosing **10 More Minutes** in [English](images/reminders-en.png) or [Korean](images/reminders-ko.png).
 
 ## How time is counted
 
@@ -27,13 +53,15 @@ Choose **Work Apps** to add or remove running apps. **Add Another App…** also 
 
 ## Read the report
 
-Open **Work Report…** from either menu. The report is a snapshot. Refresh with ⌘R or the arrow in the upper-right corner.
+Open **Work Report…** from either menu. Click the date to open the calendar. A dot marks each day with recorded activity. Use the arrows beside the month to browse months, then click a date. The arrows beside the report date or ⌘[ and ⌘] move by one day. Choose **Today** to return to the current day.
 
-- **Hourly activity** shows work in green and breaks in orange. Hover for durations. Click an hour to inspect it, use the arrow keys to move, and click the same hour or press Esc to return to the full day.
+Drag an edge or corner to resize the window. Closing it saves the size. The report is a snapshot. Refresh with ⌘R or the circular arrow in the upper-right corner. Refreshing keeps the date and hour selected.
+
+- **Hourly activity** shows work in green and breaks in orange. Hover for durations. Click an hour or drag across the chart. Use the left and right arrow keys, the arrows beside **Hourly activity** or a horizontal two-finger scroll over the chart to move by hour. From the full day, the right arrow starts at the first recorded hour and the left starts at the last. Click the same hour or press Esc to return to the full day.
 - **Apps** and **Tasks** rank each entry by its share of work time, excluding breaks. In the main menu, **Current Task → New Task…** starts a named task. Pick **Unassigned** to stop attributing time to it.
 - **Timeline** shows individual work and break intervals. Click a segment of the strip to reveal its row. When filtering an hour, overlapping intervals retain their complete start and end times. A work interval can span app switches, so its credited time can be shorter than its wall-clock duration.
 
-Daily and hourly totals are independent of the 192 most recent intervals. Older data without reliable timestamps contributes to daily totals only. Named tasks, hourly totals and intervals reset at the next local day boundary when the app processes activity.
+Each day keeps its own totals and the 192 most recent intervals. Older data without reliable timestamps contributes to daily totals only. At local midnight a new day starts with no current task. The desk timer continues across midnight. A session that crosses midnight is split between the two reports.
 
 ## Focus suggestions
 
@@ -45,7 +73,11 @@ Under **Interruptions**, turn off **Detect Notification Bursts** to stop window 
 
 Teum stores preferences locally under `io.github.eunhyeokjung.Teum`. It saves changed totals at five-minute intervals and on events such as a task change, sleep or a normal quit. A crash may lose recent work. The current timer and its floating position reset on relaunch.
 
-- **Work Today → Clear Today’s Work** deletes the current totals, task names and intervals. Turning off **Track Work Time** clears those records and stops collection.
+Completed days are stored in separate files under `~/Library/Application Support/Teum/WorkHistory/`. A report contains app and task names, time totals and work and break intervals. The calendar reads the selected report on demand. Earlier versions kept a single checkpoint. Teum carries over that checkpoint, but cannot recover days that were already discarded.
+
+- **Work Today → Clear Today’s Work** deletes the current totals, task names and intervals. Earlier days remain available.
+- **Work Today → Clear Past Days…** deletes saved days after confirmation. Today’s records and the timer stay intact.
+- Turning off **Track Work Time** stops collection and removes today’s records. If past days exist, Teum asks for confirmation before deleting all work reports.
 - **Interruptions → Clear Interruptions** clears the current and previous interruption summaries. Turning off **Track Interruptions** also clears them. Banner detection is independent.
 - To update a source install, choose **Quit Teum**, run `git pull --ff-only` and `make install` in the checkout. The installer refuses to replace a different app at the destination.
 - To uninstall, clear the records you want removed, disable **Launch at Login**, quit Teum and move the app to the Trash. Settings and any shortcut you created remain separate.

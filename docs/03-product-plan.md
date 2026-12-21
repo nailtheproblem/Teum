@@ -1,0 +1,33 @@
+# 3. Teum product plan
+
+Teum helps people who work across Mac apps remember to move and understand how they spent the day. A short chat still counts as time at the desk. The work report credits only apps the person selected.
+
+## Everyday use
+
+1. Choose a language and work apps at setup. Change either later in Settings. A saved empty selection keeps the timer waiting.
+2. Start work in a selected app. Check desk time from the menu bar or draggable mini timer. Adjust the reminder goal, pause, reset or take a break from either menu.
+3. At the goal, show a friendly movement prompt. Continue working, take five minutes off or dismiss it. Leave the active app usable throughout.
+4. Review today or another recorded day by hour, app, optional task or interval. Use the calendar to find days with activity. Resize the report and move between hours by keyboard, pointer or trackpad. Tracking can be cleared or switched off. Frequent messaging or notification bursts can prompt a separate, optional Do Not Disturb suggestion.
+
+The report opens on a pixel-art coastal railway in daylight or at sunset. Matching small illustrations identify work, breaks and reminder stages. The report numbers and controls remain native and accessible.
+
+## Movement reminders
+
+At the default goal, uninterrupted desk time follows this sequence. Changing the goal before the first reminder moves the whole sequence. After the first reminder, the ten-minute follow-up schedule stays in place and the new goal applies to the next session. Banners show actual elapsed desk minutes even if delivery was delayed.
+
+| Desk time | Tone and purpose |
+| --- | --- |
+| 45 min | A gentle invitation to stand up or get water. |
+| 55 min | Check back. Acknowledge a requested extension only if the person chose it. |
+| 65 min | Ask more directly about a stiff neck or shoulders and suggest getting up. |
+| 75 min and every 10 min after | Give a friendly, firm request with a concrete next step. Rotate wording and keep the same interval. |
+
+The reminders use conversational Korean and English. A person who closes a banner may be busy. A person who misses it should get a fresh invitation without blame. Use elapsed time and the last response, without making claims about posture or pain. Preview lets people try the sequence immediately.
+
+While the mini timer counts a possible idle break, hold any follow-up. Resume prompting only if the person returns before five minutes. A full break or reset starts the next sequence gently.
+
+## Boundaries
+
+Keep the app usable offline without an account. Teum cannot measure posture, diagnose discomfort or distinguish sites inside a browser. Breaks are voluntary. The optional shortcut needs local setup. The WidgetKit prototype is outside the shipping bundle.
+
+See the [user guide](guide.md) for controls and the [specs](02-specs.md) for timing and storage rules.

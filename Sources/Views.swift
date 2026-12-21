@@ -48,34 +48,38 @@ final class SummaryView: NSView {
         let longTime = readout.seconds >= 100 * 60
         clock.frame.size.width = longTime ? 104 : 84
         target.frame.origin.x = longTime ? 187 : 165
-        target.stringValue = resting ? "left" : session.hasReminded ? "Extended" : "/  \(Int(session.goal / 60)) min"
+        if resting { target.stringValue = localized("left", "남음") }
+        else if session.hasReminded { target.stringValue = localized("Extended", "연장 중") }
+        else { target.stringValue = "/  \(Int(session.goal / 60))" + localized(" min", "분") }
         fraction = readout.fraction
         color = resting ? .systemOrange : jade
-        let icon: String
+        let icon: NSImage?
         switch readout.phase {
         case .outside:
-            detail.stringValue = hasApps ? "Waiting for a work app" : "Choose a work app"
-            icon = "timer"
+            detail.stringValue = hasApps ? localized("Waiting for a work app", "업무 앱 실행 대기 중") : localized("Choose a work app", "업무 앱 선택 필요")
+            icon = symbol("timer", size: 19)
         case .waiting:
-            detail.stringValue = "Waiting for activity"
-            icon = "timer"
+            detail.stringValue = localized("Waiting for activity", "입력 대기 중")
+            icon = symbol("timer", size: 19)
         case .measuring:
             if session.hasReminded {
                 let left = Int(ceil(max(0, session.reminderAt - session.elapsed)))
-                detail.stringValue = String(format: "Next reminder in %02d:%02d", left / 60, left % 60)
+                detail.stringValue = String(format: localized("Next reminder in %02d:%02d", "다음 알림까지 %02d:%02d"), left / 60, left % 60)
             } else {
-                detail.stringValue = app == nil ? "Away from work apps" : "Tracking desk time"
+                detail.stringValue = app == nil ? localized("Away from work apps", "다른 앱 사용 중") : localized("Tracking desk time", "사용 시간 측정 중")
             }
-            icon = "timer"
+            icon = symbol("timer", size: 19)
         case .paused:
-            detail.stringValue = "Timer paused"
-            icon = "pause.fill"
+            detail.stringValue = localized("Timer paused", "타이머 일시 정지")
+            icon = symbol("pause.fill", size: 19)
         case .resting:
-            detail.stringValue = session.restEnd == nil ? "Idle · resumes on input" : "Resumes after break"
-            icon = "cup.and.saucer.fill"
+            detail.stringValue = session.restEnd == nil
+                ? localized("Idle · resumes on input", "입력 시 재개")
+                : localized("Resumes after break", "휴식 후 재개")
+            icon = Artwork.Icon.coffee.image
         }
-        glyph.image = symbol(icon, size: 19)
-        glyph.contentTintColor = color
+        glyph.image = icon
+        glyph.contentTintColor = resting ? nil : color
         setAccessibilityLabel([clock, target, detail].map(\.stringValue).joined(separator: " "))
         needsDisplay = true
     }
@@ -101,41 +105,57 @@ final class SummaryView: NSView {
 /// A short-lived nonactivating banner. It never requests keyboard focus or
 /// notification permission. A preview never commits either choice.
 final class ReminderView: NSView {
-    enum Choice { case extend, rest }
-    var onDismiss: (() -> Void)?
+    enum Choice { case extend, rest, dismiss }
+    let preview: Bool
     var onChoice: ((Choice) -> Void)?
 
-    init(minutes: Int, preview: Bool) {
-        super.init(frame: NSRect(x: 0, y: 0, width: 324, height: 116))
+    init(_ prompt: ReminderPrompt, preview: Bool) {
+        self.preview = preview
+        let footer: CGFloat = preview ? 22 : 0
+        super.init(frame: NSRect(x: 0, y: 0, width: 324, height: 116 + footer))
         wantsLayer = true
         layer?.cornerRadius = 18
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
-        let cup = NSImageView(frame: NSRect(x: 14, y: 61, width: 36, height: 36))
-        cup.image = symbol("cup.and.saucer.fill", size: 23)
-        cup.contentTintColor = jade
+        let icon = NSImageView(frame: NSRect(x: 10, y: 58 + footer, width: 44, height: 44))
+        switch prompt.stage {
+        case .gentle: icon.image = Artwork.Icon.coffee.image
+        case .nudge: icon.image = Artwork.Icon.water.image
+        case .firm: icon.image = Artwork.Icon.shoe.image
+        case .insistent: icon.image = Artwork.Icon.alarm.image
+        }
+        icon.setAccessibilityElement(false)
+        let emphatic = prompt.stage == .firm || prompt.stage == .insistent
         let heading = label(14, .semibold)
-        heading.stringValue = preview ? "Preview · \(minutes)-minute reminder" : "\(minutes) minutes at your Mac"
-        heading.frame = NSRect(x: 59, y: 80, width: 230, height: 20)
-        let message = label(12, .regular, secondary: true)
+        heading.stringValue = prompt.heading
+        heading.frame = NSRect(x: 59, y: 80 + footer, width: 230, height: 20)
+        let message = label(12, emphatic ? .medium : .regular, secondary: !emphatic)
+        message.stringValue = prompt.message
+        message.frame = NSRect(x: 59, y: 58 + footer, width: 250, height: 18)
         let extra = Int(FocusSession.extensionLength / 60)
-        let pause = Int(FocusSession.restLength / 60)
-        message.stringValue = "Stand up and move for \(pause) minutes."
-        message.frame = NSRect(x: 59, y: 58, width: 245, height: 18)
-        let extend = NSButton(title: "\(extra) More Minutes", target: self, action: #selector(keepWorking))
+        let extend = NSButton(title: localized("\(extra) More Minutes", "\(extra)분 연장"), target: self, action: #selector(keepWorking))
         extend.bezelStyle = .rounded
-        extend.toolTip = "Next reminder in \(extra) minutes"
-        extend.frame = NSRect(x: 10, y: 10, width: 152, height: 36)
-        let rest = NSButton(title: "Take a Break", target: self, action: #selector(beginRest))
+        extend.toolTip = preview ? localized("Preview the next reminder", "다음 알림 미리 보기")
+                                 : localized("Next reminder in \(extra) minutes", "\(extra)분 후 다시 알림")
+        extend.frame = NSRect(x: 10, y: 10 + footer, width: 152, height: 36)
+        let rest = NSButton(title: localized("Take a Break", "휴식 시작"), target: self, action: #selector(beginRest))
         rest.bezelStyle = .rounded
         rest.bezelColor = jade
-        rest.frame = NSRect(x: 162, y: 10, width: 152, height: 36)
+        rest.frame = NSRect(x: 162, y: 10 + footer, width: 152, height: 36)
         let close = NSButton(image: symbol("xmark", size: 10)!, target: self, action: #selector(dismiss))
         close.isBordered = false
         close.contentTintColor = .secondaryLabelColor
-        close.frame = NSRect(x: 292, y: 84, width: 22, height: 22)
-        close.setAccessibilityLabel("Dismiss")
-        [cup, heading, message, extend, rest, close].forEach(addSubview)
+        close.frame = NSRect(x: 292, y: 84 + footer, width: 22, height: 22)
+        close.setAccessibilityLabel(localized("Dismiss", "닫기"))
+        [icon, heading, message, extend, rest, close].forEach(addSubview)
+        if preview {
+            let hint = label(11, .regular, secondary: true)
+            hint.stringValue = localized("Preview · Click “\(extend.title)” to skip ahead",
+                                         "미리 보기 · ‘\(extend.title)’으로 다음 알림 확인")
+            hint.alignment = .center
+            hint.frame = NSRect(x: 10, y: 10, width: 304, height: 16)
+            addSubview(hint)
+        }
     }
     required init?(coder: NSCoder) { fatalError("No storyboard") }
 
@@ -148,7 +168,7 @@ final class ReminderView: NSView {
 
     @objc private func keepWorking() { onChoice?(.extend) }
     @objc private func beginRest() { onChoice?(.rest) }
-    @objc private func dismiss() { onDismiss?() }
+    @objc private func dismiss() { onChoice?(.dismiss) }
 }
 
 private final class FocusButton: NSButton {
@@ -168,18 +188,18 @@ final class SuggestionView: NSView {
         layer?.cornerRadius = 18
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
-        let moon = NSImageView(frame: NSRect(x: 16, y: 64, width: 30, height: 30))
-        moon.image = symbol("moon.fill", size: 20)
-        moon.contentTintColor = jade
-        heading.stringValue = "Turn on Do Not Disturb?"
+        let moon = NSImageView(frame: NSRect(x: 10, y: 59, width: 40, height: 40))
+        moon.image = Artwork.Icon.moon.image
+        moon.setAccessibilityElement(false)
+        heading.stringValue = localized("Do Not Disturb suggestion", "방해금지 모드 제안")
         heading.frame = NSRect(x: 54, y: 80, width: 245, height: 20)
         detail.stringValue = reason.detail
         detail.frame = NSRect(x: 54, y: 58, width: 262, height: 18)
-        let close = NSButton(title: "Dismiss", target: self, action: #selector(dismiss))
+        let close = NSButton(title: localized("Dismiss", "닫기"), target: self, action: #selector(dismiss))
         close.bezelStyle = .rounded
         close.frame = NSRect(x: 10, y: 10, width: 116, height: 36)
-        enable.title = "Turn On for \(minutes) min"
-        enable.setAccessibilityLabel("Turn on Do Not Disturb for \(minutes) minutes")
+        enable.title = localized("Turn On for \(minutes) min", "\(minutes)분 동안 켜기")
+        enable.setAccessibilityLabel(localized("Turn on Do Not Disturb for \(minutes) minutes", "\(minutes)분 동안 방해금지 모드 켜기"))
         enable.bezelStyle = .rounded
         enable.bezelColor = jade
         enable.target = self
@@ -199,15 +219,15 @@ final class SuggestionView: NSView {
     @objc private func activate() {
         guard enable.isEnabled else { return }
         enable.isEnabled = false
-        enable.title = "Turning On…"
+        enable.title = localized("Turning On…", "켜는 중…")
         onEnable?()
     }
 
     func showFailure() {
-        heading.stringValue = "Couldn’t run Teum Focus"
-        detail.stringValue = "Check “Teum Focus” in Shortcuts."
-        enable.title = "Try Again"
-        enable.setAccessibilityLabel("Retry Do Not Disturb")
+        heading.stringValue = localized("Couldn’t run Teum Focus", "Teum Focus 실행 실패")
+        detail.stringValue = localized("Check “Teum Focus” in Shortcuts.", "단축어 앱에서 ‘Teum Focus’를 확인하세요.")
+        enable.title = localized("Try Again", "다시 시도")
+        enable.setAccessibilityLabel(localized("Retry Do Not Disturb", "방해금지 모드 다시 시도"))
         enable.isEnabled = true
     }
 }
@@ -228,15 +248,22 @@ final class Reminder {
         panel = nil
     }
 
-    func show(minutes: Int, preview: Bool, avoiding mini: NSRect?,
+    func show(_ prompt: ReminderPrompt, preview: Bool, avoiding mini: NSRect?,
               onChoice: @escaping (ReminderView.Choice) -> Void) {
-        let card = ReminderView(minutes: minutes, preview: preview)
-        card.onDismiss = { [weak self] in self?.hide() }
-        card.onChoice = { [weak self] choice in
-            self?.hide()
-            if !preview { onChoice(choice) }
+        if preview, let active = panel?.contentView as? ReminderView, !active.preview { return }
+        let card = ReminderView(prompt, preview: preview)
+        card.onChoice = { [weak self, weak card] choice in
+            guard let self, let card, self.panel?.contentView === card else { return }
+            if preview && choice == .extend {
+                let minutes = prompt.minutes + Int(FocusSession.extensionLength / 60)
+                self.show(prompt.next(at: minutes, after: .extended), preview: true,
+                          avoiding: mini, onChoice: onChoice)
+            } else {
+                self.hide()
+                if !preview { onChoice(choice) }
+            }
         }
-        present(card, avoiding: mini, duration: preview ? 5 : 12)
+        present(card, avoiding: mini, duration: 12)
     }
 
     func suggestFocus(_ reason: FocusReason, minutes: Int, shortcut: FocusShortcut,

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Only allow the executable, icon, license, metadata and ad-hoc signature into the release.
+# Only include the executable, app artwork, license, metadata and ad-hoc signature.
 set -euo pipefail
 source_app=${1:?Missing built app}
 archive=${2:?Missing archive name}
@@ -7,9 +7,10 @@ stage=$(mktemp -d .build/package.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Teum.app"
 bin="$app/Contents/MacOS/Teum"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" dist
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Artwork" dist
 cp "$source_app/Contents/Info.plist" "$app/Contents/"
 cp "$source_app/Contents/Resources/Teum.icns" LICENSE "$app/Contents/Resources/"
+cp "$source_app/Contents/Resources/Artwork/"{day,dusk,icons}.png "$app/Contents/Resources/Artwork/"
 xcrun lipo -create .build/bin/{arm64,x86_64}/Teum -output "$bin"
 xcrun lipo "$bin" -verify_arch arm64 x86_64
 codesign --force --sign - --options runtime --timestamp=none "$app"

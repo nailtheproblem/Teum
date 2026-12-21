@@ -1,8 +1,7 @@
-<p align="center"><img src="docs/images/icon.png" width="96" alt=""></p>
-<h1 align="center">Teum</h1>
-<p align="center">A macOS menu bar timer that starts when you work and reminds you to move.</p>
+<h1 align="center"><img src="docs/images/banner.png" width="100%" alt="Teum — A break timer for macOS. Five green bars represent 50 minutes of work and one coffee-brown bar represents a 10-minute break."></h1>
+<p align="center">Teum is a macOS menu bar timer that starts when you work and reminds you to move.</p>
 <p align="center">
-  <a href="https://github.com/EunHyeokJung/Teum/releases/latest">Download</a> ·
+  <a href="https://github.com/nailtheproblem/Teum/releases/latest">Download</a> ·
   <a href="docs/guide.md">User guide</a> ·
   <a href="docs/focus.md">Focus setup</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
@@ -22,27 +21,27 @@ Teum runs on macOS 13 or later. It uses Swift and AppKit, has no third-party dep
 Use Xcode 16.3 or compatible macOS developer tools. Run these commands in Terminal to install and launch `~/Applications/Teum.app`. No administrator privileges are needed.
 
 ```sh
-git clone https://github.com/EunHyeokJung/Teum.git
+git clone https://github.com/nailtheproblem/Teum.git
 cd Teum
 make install
 ```
 
 ### Download the app
 
-[Get the universal ZIP](https://github.com/EunHyeokJung/Teum/releases/latest) for Apple silicon and Intel Macs. Unzip the archive and move Teum to your Applications folder.
+[Get the universal ZIP](https://github.com/nailtheproblem/Teum/releases/latest) for Apple silicon and Intel Macs. Unzip the archive and move Teum to your Applications folder.
 
 The downloadable app is ad-hoc signed and has no Apple notarization. If macOS blocks the download, use the source build above. Each release includes a SHA-256 checksum.
 
 ## First session
 
-1. Click the small timer in the top-right corner or the menu bar icon.
-2. Open **Work Apps** and select the apps that count as work. The defaults are T3 Code, Google Chrome and Zen. Use **Add Another App…** for other installed apps.
-3. Start using a selected app. The clock starts automatically. **Preview Reminder** shows the break controls without changing the timer.
+1. On first launch, choose **System Default**, **한국어** or **English**. Browse installed apps by category or search by name. Select individual apps or use **Select All** in a category, then click **Get Started**.
+2. Start using a selected app. The clock starts automatically. In **Preview Reminder**, click **10 More Minutes** to try each [reminder stage](docs/guide.md#when-you-keep-working) without changing the timer.
+3. Click the small timer or menu bar icon and open **Settings…** to change the language or work apps. Click **Save** to apply changes without restarting.
 4. Use **Current Task → New Task…** to group work across apps. Task names are optional.
 
 | Action | What happens |
 | --- | --- |
-| **10 More Minutes** | The next reminder comes after another ten minutes at your desk. Ignoring a reminder also schedules a follow-up. |
+| **10 More Minutes** | The next reminder comes ten minutes after the click. Follow-ups get more direct and use different wording if you close or miss a banner. |
 | **Take a Break** | A five-minute countdown begins. Select **End Break** to return early. |
 | Leave the Mac idle for five minutes | Teum counts the break from your last input. Work resumes in a new session. |
 | Lock the screen or put the Mac to sleep | The timer pauses. Sleep time is excluded from work. |
@@ -56,12 +55,14 @@ The downloadable app is ad-hoc signed and has no Apple notarization. If macOS bl
   </picture>
 </p>
 
-Open **Work Report…** to see the day by app, task or session. Hover over an hour for exact durations. Click a bar to filter the breakdown, move with the arrow keys and press Esc to return to the full day. Press ⌘R to refresh. The screenshots use synthetic data rendered by the app’s own views.
+Open **Work Report…** and click the date to pick a day. Dots mark days with recorded activity. The arrows beside the date move one day at a time. **Today** brings you back.
+
+Click or drag across the chart to filter apps, tasks and sessions by hour. Move between hours with the arrow keys, the buttons beside **Hourly activity** or a horizontal trackpad gesture. Press Esc to show the whole day and ⌘R to refresh. The report remembers its size when you close it. The screenshots use sample data.
 
 ## Privacy and limitations
 
 - Teum reads the foreground app and time since the last input. It does not record keystrokes, screen images, messages, window titles or URLs. It cannot detect posture. Reading without input for five minutes can count as a break.
-- Settings, daily totals, up to 192 recent work and break intervals and interruption summaries stay on your Mac. There is no analytics SDK, account or network service.
+- Settings, daily totals, up to 192 work and break intervals per day and interruption summaries stay on your Mac. Completed days are kept until you clear them. There is no analytics SDK, account or network service.
 - Optional **Do Not Disturb** suggestions use messaging app switches and estimates of notification bursts. The banner heuristic uses visible Notification Center window metadata. It can miss brief, grouped or silent notifications.
 - Enabling Do Not Disturb from a suggestion requires a [local shortcut](docs/focus.md). Teum runs it only after you click the button. All core timer and report features work without the shortcut.
 

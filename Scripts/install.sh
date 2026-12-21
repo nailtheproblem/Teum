@@ -28,4 +28,8 @@ codesign --verify --strict "$stage/new.app"
 if [[ -e "$destination" ]]; then mv "$destination" "$stage/previous.app"; fi
 mv "$stage/new.app" "$destination"
 echo "Installed $destination"
-open -g "$destination"
+if (( $# > 2 )); then
+    open -g "$destination" --args "${@:3}"
+else
+    open -g "$destination"
+fi

@@ -9,7 +9,7 @@ struct InterruptionTime: Codable, Equatable {
     }
 
     var description: String {
-        let count = visits == 1 ? "1 visit" : "\(visits) visits"
+        let count = localized(visits == 1 ? "1 visit" : "\(visits) visits", "\(visits)회")
         return "\(count) · \(durationText(seconds))"
     }
 }

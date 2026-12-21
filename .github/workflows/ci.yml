@@ -35,3 +35,6 @@ jobs:
           codesign --verify --strict --all-architectures unpacked/Teum.app
           xcrun lipo unpacked/Teum.app/Contents/MacOS/Teum -verify_arch arm64 x86_64
           cmp ../LICENSE unpacked/Teum.app/Contents/Resources/LICENSE
+          for art in ../Resources/Artwork/*.png; do
+            cmp "$art" "unpacked/Teum.app/Contents/Resources/Artwork/$(basename "$art")"
+          done

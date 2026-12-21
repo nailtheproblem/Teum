@@ -8,12 +8,12 @@ enum FocusReason: Equatable {
     var detail: String {
         switch self {
         case .previous(let summary):
-            let source = summary.messenger.visits == 0 ? "KakaoTalk" : "Chat"
-            return "\(source) last session · \(summary.messages.description)"
+            let source = summary.messenger.visits == 0 ? localized("KakaoTalk", "카카오톡") : localized("Chat", "메신저")
+            return localized("\(source) last session · \(summary.messages.description)", "이전 세션 \(source) · \(summary.messages.description)")
         case .banners:
-            return "4 or more banners in 2 minutes"
+            return localized("4 or more banners in 2 minutes", "2분 동안 알림 4개 이상")
         case .messenger:
-            return "3 or more chat visits in 5 minutes"
+            return localized("3 or more chat visits in 5 minutes", "5분 동안 메신저로 3회 이상 전환")
         }
     }
 }

@@ -12,6 +12,8 @@ struct AppChecks {
         let prefs = UserDefaults(suiteName: suite)!
         defer { prefs.removePersistentDomain(forName: suite) }
         let selected = ["com.t3tools.t3code", "com.google.Chrome", "app.zen-browser.zen"]
+        prefs.set("en", forKey: "language")
+        prefs.set(Dictionary(uniqueKeysWithValues: zip(selected, ["T3 Code", "Google Chrome", "Zen"])), forKey: "apps")
         var front = "com.apple.finder"
         var time = 0.0
         var realStart: TimeInterval?
@@ -20,7 +22,8 @@ struct AppChecks {
         var visibleBanners = Set<UInt32>()
         let feed = ActivitySource(frontApp: { front }, now: {
             time + (realStart.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0)
-        }, idle: { reads += 1; return 0 }, bannerIDs: { scans += 1; return visibleBanners })
+        }, idle: { reads += 1; return 0 }, bannerIDs: { scans += 1; return visibleBanners },
+           screenLocked: { false })
         // Exercise the real Process/pipe path without changing the user's Focus.
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -41,8 +44,10 @@ struct AppChecks {
         func invocations() -> [String] {
             (try? String(contentsOf: calls, encoding: .utf8).split(separator: "\n").map(String.init)) ?? []
         }
-        let delegate = TeumApp(defaults: prefs, activity: feed, focusShortcut: shortcut)
+        let history = WorkHistory(directory: directory.appendingPathComponent("History"))
+        let delegate = TeumApp(defaults: prefs, activity: feed, focusShortcut: shortcut, history: history)
         delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        precondition(delegate.settings == nil, "A saved selection skips onboarding")
         let root = delegate.menu
         func refresh() { delegate.menuNeedsUpdate(root) }
         func select(_ menu: NSMenu, _ title: String) {
@@ -76,6 +81,7 @@ struct AppChecks {
         delegate.menuNeedsUpdate(picker)
         let ids = picker.items.filter { $0.state == .on }.compactMap { $0.representedObject as? String }
         precondition(Set(ids) == Set(selected))
+        precondition(picker.items.filter { $0.state == .on }.allSatisfy { $0.image != nil })
         select(picker, "Zen")
         precondition((prefs.dictionary(forKey: "apps") ?? [:]).count == 2)
         select(picker, "Zen")
@@ -127,6 +133,16 @@ struct AppChecks {
         realStart = ProcessInfo.processInfo.systemUptime
         refresh()
         func banners() -> [NSWindow] { app.windows.filter { $0.isVisible && $0.contentView is ReminderView } }
+        func checkBanner(_ prompt: ReminderPrompt, preview: Bool) {
+            precondition(banners().count == 1)
+            let card = banners()[0].contentView as! ReminderView
+            let fields = card.subviews.compactMap { $0 as? NSTextField }
+            precondition(card.preview == preview && !banners()[0].isKeyWindow)
+            precondition(fields.contains { $0.stringValue == prompt.heading })
+            precondition(fields.contains { $0.stringValue == prompt.message })
+            precondition(fields.contains { $0.stringValue.hasPrefix("Preview ·") } == preview)
+            precondition(fields.allSatisfy { $0.intrinsicContentSize.width <= $0.bounds.width })
+        }
         precondition(banners().isEmpty)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.55))
         precondition(banners().count == 1)
@@ -134,9 +150,15 @@ struct AppChecks {
         precondition(delegate.session.phase == .measuring && mini.clock.readout?.text == "45:00")
         precondition(!banners()[0].frame.intersects(mini.frame))
         precondition(NSWorkspace.shared.frontmostApplication?.processIdentifier == previousPID)
+        let firstPrompt = delegate.session.reminderPrompt!
+        precondition(firstPrompt.stage == .gentle && firstPrompt.minutes == 45)
+        select(root, "Preview Reminder")
+        checkBanner(firstPrompt, preview: false)
         func choose(_ title: String) {
             let card = banners()[0].contentView!
-            let button = card.subviews.compactMap { $0 as? NSButton }.first { $0.title == title }!
+            let button = card.subviews.compactMap { $0 as? NSButton }.first {
+                $0.title == title || $0.accessibilityLabel() == title
+            }!
             button.performClick(nil)
         }
         choose("10 More Minutes")
@@ -154,7 +176,21 @@ struct AppChecks {
         realStart = ProcessInfo.processInfo.systemUptime
         refresh()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.40))
-        precondition(banners().count == 1)
+        let secondPrompt = firstPrompt.next(at: 55, after: .extended)
+        checkBanner(secondPrompt, preview: false)
+        let due = delegate.session.reminderAt
+        choose("Dismiss")
+        precondition(banners().isEmpty && delegate.session.reminderAt == due)
+        time = delegate.session.time
+        realStart = nil
+        for _ in 1...9 { time += 60; refresh() }
+        select(root, "Preview Reminder")
+        choose("10 More Minutes")
+        precondition(delegate.session.reminderPrompt == secondPrompt && delegate.session.reminderAt == due)
+        time += 60
+        realStart = ProcessInfo.processInfo.systemUptime
+        refresh()
+        checkBanner(secondPrompt.next(at: 65, after: .dismissed), preview: false)
         choose("Take a Break")
         front = selected[0]
         precondition(banners().isEmpty && delegate.session.phase == .resting)
@@ -166,14 +202,17 @@ struct AppChecks {
         precondition(delegate.session.phase == .measuring && delegate.session.elapsed == 0)
         time = delegate.session.time
         realStart = nil
-        for title in ["10 More Minutes", "Take a Break"] {
-            select(root, "Preview Reminder")
-            let fields = banners()[0].contentView!.subviews.compactMap { $0 as? NSTextField }
-            precondition(fields.contains { $0.stringValue == "Preview · 45-minute reminder" })
-            precondition(fields.allSatisfy { $0.intrinsicContentSize.width <= $0.bounds.width })
-            choose(title)
+        select(root, "Preview Reminder")
+        var samplePrompt = ReminderPrompt(minutes: 45)
+        checkBanner(samplePrompt, preview: true)
+        for minutes in [55, 65, 75, 85] {
+            choose("10 More Minutes")
+            samplePrompt = samplePrompt.next(at: minutes, after: .extended)
+            checkBanner(samplePrompt, preview: true)
             precondition(!delegate.session.hasReminded && delegate.session.restEnd == nil)
         }
+        choose("Take a Break")
+        precondition(banners().isEmpty && !delegate.session.hasReminded && delegate.session.restEnd == nil)
         let workStart = delegate.work.today.total
         for seconds in [12.0, 21.0] {
             time += 10
@@ -238,9 +277,13 @@ struct AppChecks {
         precondition(report?.isVisible == true)
         select(root, "Work Report…")
         precondition(delegate.workReport === report)
+        let customSize = NSSize(width: 655, height: 584)
+        report?.setContentSize(customSize)
         report?.close()
         precondition(delegate.workReport == nil)
         select(root, "Work Report…")
+        precondition(delegate.workReport?.contentView?.frame.size == customSize)
+        precondition(workMenu.items.contains { $0.title == "Clear Past Days…" })
         select(workMenu, "Clear Today’s Work")
         precondition(delegate.work.today.spans.isEmpty)
         let emptyLabels = delegate.workReport?.contentView?.subviews.compactMap { ($0 as? NSTextField)?.stringValue } ?? []
@@ -315,6 +358,27 @@ struct AppChecks {
         precondition(messengerLabels.contains(FocusReason.messenger.detail))
         select(settings(), "Suggest Do Not Disturb")
         precondition(tips().isEmpty && prefs.bool(forKey: "disableFocusTips"))
+        // Switch from the default to a real menu choice. Compare both the
+        // preview and the actual banner against independently expected text.
+        select(root, "Reset Timer")
+        select(goal, "50 min")
+        precondition(prefs.integer(forKey: "minutes") == 50)
+        select(root, "Preview Reminder")
+        checkBanner(ReminderPrompt(minutes: 50), preview: true)
+        choose("10 More Minutes")
+        checkBanner(ReminderPrompt(minutes: 50).next(at: 60, after: .extended), preview: true)
+        choose("Dismiss")
+        for _ in 1...49 { time += 60; refresh() }
+        precondition(banners().isEmpty)
+        time += 60
+        refresh()
+        precondition(delegate.session.reminderPrompt?.heading == "50 minutes already")
+        checkBanner(delegate.session.reminderPrompt!, preview: false)
+        choose("10 More Minutes")
+        for _ in 1...10 { time += 60; refresh() }
+        precondition(delegate.session.reminderPrompt?.heading == "That’s 60 minutes now")
+        checkBanner(delegate.session.reminderPrompt!, preview: false)
+        choose("Take a Break")
         let display = CGRect(x: 360, y: -900, width: 1440, height: 900)
         let banner = CGRect(x: 1420, y: -850, width: 360, height: 80)
         precondition(BannerWindows.matches(banner, layer: 23, on: display))
@@ -322,6 +386,16 @@ struct AppChecks {
         precondition(!BannerWindows.matches(banner, layer: 0, on: display))
         precondition(!BannerWindows.matches(banner.offsetBy(dx: -600, dy: 0), layer: 23, on: display))
         precondition(BannerWindows().sample() != nil, "Quartz metadata query")
+        // Simulate an upgrade while the screen is already locked and a
+        // selected app is still reported as frontmost.
+        var lockedTime = 0.0
+        let lockedFeed = ActivitySource(frontApp: { selected[0] }, now: { lockedTime },
+            idle: { fatalError("No idle reads during lock") }, bannerIDs: { nil }, screenLocked: { true })
+        let lockedApp = TeumApp(defaults: prefs, activity: lockedFeed, focusShortcut: shortcut)
+        lockedApp.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        lockedTime += 3600
+        lockedApp.menuNeedsUpdate(lockedApp.menu)
+        precondition(!lockedApp.session.started && !lockedApp.mini.isVisible)
         print("AppKit checks passed: timers, opt-in, retry, banner burst with hidden clock, messenger return, cooldown, disable, Quartz")
     }
 }

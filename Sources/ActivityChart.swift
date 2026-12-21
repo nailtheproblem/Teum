@@ -37,7 +37,7 @@ struct ActivityDay {
         }
         let other = byTask ? totals.unassigned : totals.unattributed
         if other > 0.0001 {
-            rows.append(Entry(name: byTask ? "Unassigned" : "Earlier work without app details",
+            rows.append(Entry(name: byTask ? localized("Unassigned", "미지정") : localized("Earlier work without app details", "앱 정보가 없는 이전 업무"),
                               seconds: other, fraction: other / total, unknown: true))
         }
         return rows.sorted {
@@ -63,8 +63,11 @@ struct ActivityDay {
 /// display link, per-column views, background sampling or periodic redraws.
 final class ActivityChart: NSView {
     private let data: ActivityDay
+    var dayStart: Date { data.start }
     private var hovered: Int? { didSet { if hovered != oldValue { needsDisplay = true } } }
     private var tracking: NSTrackingArea?
+    private var dragSlot: Int?
+    private var scrollOffset: CGFloat = 0
     private(set) var selection: Int?
     var onSelect: ((Int?) -> Void)?
     override var isFlipped: Bool { true }
@@ -77,12 +80,29 @@ final class ActivityChart: NSView {
 
     init(frame: NSRect, data: ActivityDay, selected: Int?) {
         self.data = data
-        selection = selected
+        selection = selected.flatMap { data.hours.indices.contains($0) ? $0 : nil }
         super.init(frame: frame)
+        let title = localized("Hourly activity", "시간대별 활동")
+        let titleWidth = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 17, weight: .semibold)]).width
+        for step in [-1, 1] {
+            let name = step < 0 ? localized("Previous hour", "이전 시간") : localized("Next hour", "다음 시간")
+            let button = NSButton()
+            button.image = symbol(step < 0 ? "chevron.left" : "chevron.right", size: 12)
+            button.target = self
+            button.action = #selector(moveHour)
+            button.tag = step
+            button.frame = .init(x: ceil(titleWidth) + (step < 0 ? 6 : 34), y: 0, width: 28, height: 26)
+            button.isBordered = false
+            button.contentTintColor = .secondaryLabelColor
+            button.toolTip = name
+            button.setAccessibilityLabel(name)
+            addSubview(button)
+        }
         setAccessibilityElement(true)
         setAccessibilityRole(.slider)
-        setAccessibilityLabel("Hourly work and breaks")
-        setAccessibilityHelp("Use arrow keys to select an hour. Press Escape to show the full day.")
+        setAccessibilityLabel(localized("Hourly work and breaks", "시간대별 업무 및 휴식"))
+        setAccessibilityHelp(localized("Use arrow keys to select an hour. Press Escape to show the full day.",
+                                       "방향키로 시간대를 선택하고 Esc 키로 하루 전체를 표시합니다."))
         setAccessibilityMinValue(0)
         setAccessibilityMaxValue(data.hours.count)
         updateAccessibility()
@@ -109,14 +129,55 @@ final class ActivityChart: NSView {
     override func mouseMoved(with event: NSEvent) { hovered = index(event) }
     override func mouseExited(with event: NSEvent) { hovered = nil }
     override func mouseDown(with event: NSEvent) {
-        guard let slot = index(event) else { return }
+        dragSlot = index(event)
+        guard let slot = dragSlot else { return }
         window?.makeFirstResponder(self)
         choose(slot == selection ? nil : slot)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard dragSlot != nil else { return }
+        let x = convert(event.locationInWindow, from: nil).x
+        let slot = min(data.hours.count - 1, max(0, Int(floor((x - plot.minX) / pitch))))
+        guard slot != dragSlot else { return }
+        dragSlot = slot
+        choose(slot)
+    }
+
+    override func mouseUp(with event: NSEvent) { dragSlot = nil }
+
+    override func scrollWheel(with event: NSEvent) {
+        if event.phase.contains(.began) || event.phase.contains(.cancelled) || event.phase.contains(.ended) {
+            scrollOffset = 0
+        }
+        guard event.momentumPhase.isEmpty else { return }
+        let dx = event.scrollingDeltaX
+        guard abs(dx) > abs(event.scrollingDeltaY) else { super.scrollWheel(with: event); return }
+        window?.makeFirstResponder(self)
+        // Respect the system's scroll direction. Ignore inertia so a flick
+        // doesn't continue changing the breakdown after fingers lift.
+        if event.hasPreciseScrollingDeltas {
+            if scrollOffset * dx > 0 { scrollOffset = 0 }
+            scrollOffset -= dx
+            let threshold = max(24, pitch)
+            let steps = Int(scrollOffset / threshold)
+            guard steps != 0 else { return }
+            scrollOffset -= CGFloat(steps) * threshold
+            step(steps)
+        } else {
+            step(dx < 0 ? 1 : -1)
+        }
+    }
+
+    @objc private func moveHour(_ sender: NSButton) {
+        window?.makeFirstResponder(self)
+        step(sender.tag)
     }
 
     func choose(_ slot: Int?) {
         if let slot, !data.hours.indices.contains(slot) { return }
         hovered = nil
+        guard selection != slot else { return }
         selection = slot
         updateAccessibility()
         needsDisplay = true
@@ -127,22 +188,25 @@ final class ActivityChart: NSView {
         setAccessibilityValue((selection ?? -1) + 1)
         if let selection {
             let hour = data.hours[selection]
-            setAccessibilityValueDescription("\(data.range(selection)), Work \(durationText(hour.work)), Break \(durationText(hour.rest))")
+            let work = localized("Work", "업무") + " " + durationText(hour.work)
+            let rest = localized("Break", "휴식") + " " + durationText(hour.rest)
+            setAccessibilityValueDescription("\(data.range(selection)), \(work), \(rest)")
         } else {
-            setAccessibilityValueDescription("All hours")
+            setAccessibilityValueDescription(localized("All hours", "전체 시간"))
         }
     }
     override func accessibilityPerformIncrement() -> Bool { step(1); return true }
     override func accessibilityPerformDecrement() -> Bool { step(-1); return true }
-    private func step(_ delta: Int) {
-        let occupied = data.hours.indices.filter { data.hours[$0].work + data.hours[$0].rest > 0 }
+    func step(_ delta: Int) {
+        let last = data.hours.count - 1
         if let selection {
-            let next = selection + delta
-            choose(data.hours.indices.contains(next) ? next : nil)
+            choose(min(last, max(0, selection + delta)))
         } else {
-            choose(delta > 0 ? occupied.first ?? 0 : occupied.last ?? (data.hours.count - 1))
+            let occupied = data.hours.indices.filter { data.hours[$0].work + data.hours[$0].rest > 0 }
+            choose(delta > 0 ? occupied.first ?? 0 : occupied.last ?? last)
         }
     }
+
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
         case 123: step(-1)
@@ -165,10 +229,10 @@ final class ActivityChart: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let current = hovered ?? selection
-        _ = label("Hourly activity", x: 0, y: 2, size: 17, weight: .semibold, color: .labelColor)
+        _ = label(localized("Hourly activity", "시간대별 활동"), x: 0, y: 2, size: 17, weight: .semibold, color: .labelColor)
         var right = bounds.width - 1
-        for (name, ink, seconds) in [("Break", NSColor.restInk, current.map { data.hours[$0].rest }),
-                                     ("Work", NSColor.workInk, current.map { data.hours[$0].work })] {
+        for (name, ink, seconds) in [(localized("Break", "휴식"), NSColor.restInk, current.map { data.hours[$0].rest }),
+                                     (localized("Work", "업무"), NSColor.workInk, current.map { data.hours[$0].work })] {
             let caption = name + (seconds.map { " " + durationText($0) } ?? "")
             right -= label(caption, x: right, y: 6, size: 12, weight: .medium, color: .labelColor, alignment: 1)
             ink.setFill()
@@ -182,7 +246,7 @@ final class ActivityChart: NSView {
             let y = box.maxY - CGFloat(minute) / 60 * box.height
             NSColor.separatorColor.setFill()
             NSRect(x: box.minX, y: y, width: box.width, height: 0.5).fill()
-            _ = label("\(minute)m", x: bounds.width, y: y-8, size: 11, alignment: 1)
+            _ = label(localized("\(minute)m", "\(minute)분"), x: bounds.width, y: y-8, size: 11, alignment: 1)
         }
         let guides = [0, 6, 12, 18, data.hours.count]
         for i in guides {

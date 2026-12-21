@@ -5,8 +5,14 @@ import AppKit
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.finishLaunching()
+        precondition(Artwork.day != nil && Artwork.dusk != nil && Artwork.day !== Artwork.dusk)
+        precondition(Artwork.Icon.allCases.allSatisfy { $0.image?.isValid == true })
         try renderReminder()
-        let report = WorkReport()
+        try checkReminderLayouts()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let archive = WorkHistory(directory: directory)
+        let report = WorkReport(history: archive)
         let calendar = Calendar.current
         let morning = calendar.date(from: DateComponents(year: 2026, month: 12, day: 16, hour: 8))!
         var day = WorkLedger.Day(start: calendar.startOfDay(for: morning))
@@ -29,7 +35,7 @@ import AppKit
         func save(_ name: String) throws {
             let view = report.contentView!
             view.layoutSubtreeIfNeeded()
-            let refresh = find(NSButton.self).first { $0.toolTip == "Refresh (⌘R)" }!
+            let refresh = find(NSButton.self).first { $0.toolTip == localized("Refresh (⌘R)", "새로고침 (⌘R)") }!
             let hit = view.superview?.hitTest(view.convert(.init(x: refresh.frame.midX, y: refresh.frame.midY), to: nil))
             precondition(hit === refresh, "Refresh must be clickable below the title bar")
             let clipped = view.subviews.compactMap { $0 as? NSTextField }.filter { $0.intrinsicContentSize.width > $0.frame.width }
@@ -84,14 +90,137 @@ import AppKit
         span(40, .work, "Documentation", app: "Google Chrome")
         span(9, .automatic)
         span(27, .work, "Documentation", app: "Zen")
+        AppLanguage.current = .korean
+        try snapshot("day-ko", date)
+        precondition(labels().contains("오늘의 활동") && labels().contains("5시간 47분"))
+        AppLanguage.current = .english
         try snapshot("day", date)
+        precondition(find(ReportLandscape.self).first?.scene === Artwork.day)
+        try snapshot("day-dark", date, dark: true)
+        precondition(find(ReportLandscape.self).first?.scene === Artwork.dusk)
         date = date.addingTimeInterval(36 * 60)
         span(32, .work, "Timer development")
         span(5, .manual)
         span(24, .work)
         try snapshot("evening", date)
+        precondition(find(ReportLandscape.self).first?.scene === Artwork.dusk)
         try snapshot("dark", date.addingTimeInterval(2*3600), dark: true)
         precondition(labels().contains("T3 Code") && labels().contains("Zen"))
+        func action(_ label: String) -> NSButton {
+            guard let button = find(NSButton.self).first(where: { $0.toolTip == label }) else { fatalError("Missing: \(label)") }
+            let centre = button.convert(.init(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+            let hit = report.contentView?.superview?.hitTest(centre)
+            precondition(hit === button, "Button is obscured: \(label)")
+            return button
+        }
+        func arrow(_ code: UInt16) {
+            let key = code == 123 ? "\u{f702}" : "\u{f703}"
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad],
+                                         timestamp: 0, windowNumber: report.windowNumber, context: nil,
+                                         characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: code)!
+            precondition(report.performKeyEquivalent(with: event))
+        }
+        let originalChart = find(ActivityChart.self).first!
+        precondition(report.styleMask.contains(.resizable))
+        precondition(!action("Next day").isEnabled)
+        arrow(124)
+        precondition(originalChart.selection == 8 && report.firstResponder === originalChart)
+        action("Next hour").performClick(nil)
+        precondition(originalChart.selection == 9 && labels().contains("Google Chrome"))
+        action("Previous hour").performClick(nil)
+        precondition(originalChart.selection == 8)
+        arrow(123)
+        precondition(originalChart.selection == 7)
+        let dragStart = 15 + (originalChart.bounds.width - 54) / 24 * 8.5
+        press(originalChart, x: dragStart, y: 72)
+        let dragEnd = originalChart.convert(.init(x: dragStart + (originalChart.bounds.width - 54) / 24, y: 72), to: nil)
+        let drag = NSEvent.mouseEvent(with: .leftMouseDragged, location: dragEnd, modifierFlags: [],
+                                      timestamp: 0, windowNumber: report.windowNumber,
+                                      context: nil, eventNumber: 2, clickCount: 1, pressure: 1)!
+        originalChart.mouseDragged(with: drag)
+        precondition(originalChart.selection == 9)
+        originalChart.mouseUp(with: drag)
+        func wheel(_ value: Int32) {
+            let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                             wheel1: 0, wheel2: value, wheel3: 0)!
+            originalChart.scrollWheel(with: NSEvent(cgEvent: cg)!)
+        }
+        wheel(26)
+        precondition(originalChart.selection == 8)
+        wheel(-26)
+        precondition(originalChart.selection == 9)
+        let originalSize = report.contentView!.bounds.size
+        tab(2)
+        for (size, name) in [(NSSize(width: 560, height: 520), "compact"), (NSSize(width: 960, height: 850), "wide")] {
+            report.setContentSize(size)
+            try save(name)
+            precondition(report.contentView!.bounds.size == size)
+            precondition(originalChart === find(ActivityChart.self).first && originalChart.selection == 9)
+            precondition(originalChart.bounds.width == size.width - 68)
+            precondition(find(NSSegmentedControl.self).first?.selectedSegment == 2)
+            let scroll = find(NSScrollView.self).first!
+            precondition(scroll.documentView?.frame.width == size.width - 68 && scroll.bounds.height >= 45)
+            let bar = find(NSView.self).first { $0.accessibilityLabel() == "Work and breaks in chronological order" }!
+            precondition(bar.frame.width == size.width - 66)
+            press(bar, x: bar.bounds.maxX - 2, y: 4)
+            precondition(action("Next hour").isEnabled)
+        }
+        report.setContentSize(originalSize)
+        tab(0)
+        originalChart.choose(nil)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: day.start)!
+        var previous = WorkLedger.Day(start: yesterday)
+        previous.apps = ["Test editor": 1200]
+        previous.append(.init(kind: .work, start: yesterday.addingTimeInterval(28800),
+                              end: yesterday.addingTimeInterval(30000), seconds: 1200, task: nil),
+                        continuing: false, app: "Test editor")
+        archive.save(previous)
+        action("Previous day").performClick(nil)
+        precondition(report.selectedDate == yesterday && labels().contains("Test editor"))
+        precondition(action("Next day").isEnabled)
+        arrow(124)
+        report.display(day, asOf: date)
+        precondition(find(ActivityChart.self).first?.selection == 8 && report.selectedDate == yesterday)
+        try save("past")
+        report.setContentSize(report.contentMinSize)
+        try save("past-compact")
+        report.setContentSize(originalSize)
+        action("Previous day").performClick(nil)
+        precondition(labels().contains("No activity on this day"))
+        precondition(find(ActivityChart.self).isEmpty)
+        action("Next day").performClick(nil)
+        precondition(find(ActivityChart.self).first?.selection == nil)
+        report.orderFront(nil)
+        action("Choose a date").performClick(nil)
+        let months = app.windows.compactMap { $0.contentView }.flatMap { find(ReportCalendar.self, $0) + [$0 as? ReportCalendar].compactMap { $0 } }
+        guard let month = months.first else { fatalError("Calendar did not open") }
+        let buttons = { find(NSButton.self, month) }
+        precondition(buttons().first { $0.title == "17" }?.isEnabled == false)
+        precondition(buttons().first { $0.title == "15" }?.accessibilityLabel()?.contains("recorded activity") == true)
+        let bitmap = month.bitmapImageRepForCachingDisplay(in: month.bounds)!
+        month.cacheDisplay(in: month.bounds, to: bitmap)
+        try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/calendar.png"))
+        buttons().first { $0.toolTip == "Previous month" }!.performClick(nil)
+        precondition(buttons().first { $0.title == "30" }?.isEnabled == true)
+        buttons().first { $0.toolTip == "Next month" }!.performClick(nil)
+        buttons().first { $0.title == "16" }!.performClick(nil)
+        precondition(report.selectedDate == day.start && labels().contains("Google Chrome"))
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: day.start)!
+        report.selectDate(tomorrow)
+        precondition(report.selectedDate == day.start)
+        report.selectDate(yesterday)
+        report.display(WorkLedger.Day(start: tomorrow), asOf: tomorrow)
+        precondition(report.selectedDate == yesterday && labels().contains("Test editor"))
+        report.display(day, asOf: date)
+        report.orderOut(nil)
+        report.selectDate(yesterday)
+        AppLanguage.current = .korean
+        report.translate()
+        precondition(report.selectedDate == yesterday && labels().contains("Test editor"))
+        action("오늘").performClick(nil)
+        precondition(report.selectedDate == day.start)
+        AppLanguage.current = .english
+        report.translate()
         let chart = find(ActivityChart.self).first!
         let x = 15 + (chart.bounds.width - 54) / 24 * 8.5
         press(chart, x: x, y: 72)
@@ -129,10 +258,55 @@ import AppKit
         precondition(labels().contains("Earlier version") && ActivityDay(day).missing == 3300)
         var refreshed = false
         report.onRefresh = { refreshed = true }
-        find(NSButton.self).first { $0.toolTip == "Refresh (⌘R)" }!.performClick(nil)
+        find(NSButton.self).first { $0.toolTip == localized("Refresh (⌘R)", "새로고침 (⌘R)") }!.performClick(nil)
         precondition(refreshed)
         report.close()
-        print("WorkReport: 24 hours, work & breaks, time selection, task and app fractions, history, legacy, sorting, refresh")
+        print("WorkReport: hourly keys, buttons, drag and scroll, resize, calendar, archived reports, sorting and refresh")
+    }
+
+    @MainActor private static func checkReminderLayouts() throws {
+        let language = AppLanguage.current
+        defer { AppLanguage.current = language }
+        for lang in [AppLanguage.english, .korean] {
+            AppLanguage.current = lang
+            for session in 0..<3 {
+                for reply in ReminderPrompt.Response.allCases {
+                    var prompt = ReminderPrompt(minutes: 90, session: UInt64(session))
+                    for _ in 0..<4 {
+                        for preview in [false, true] {
+                            let card = ReminderView(prompt, preview: preview)
+                            for field in card.subviews.compactMap({ $0 as? NSTextField }) {
+                                precondition(field.intrinsicContentSize.width <= field.bounds.width,
+                                             "Clipped reminder: \(field.stringValue)")
+                            }
+                            let icon = card.subviews.compactMap { $0 as? NSImageView }.first
+                            precondition(icon?.image != nil)
+                        }
+                        prompt = prompt.next(at: prompt.minutes + 10, after: reply)
+                    }
+                }
+            }
+            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 324, height: 488),
+                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            let container = panel.contentView!
+            var prompt = ReminderPrompt(minutes: 45)
+            for index in 0..<4 {
+                let card = ReminderView(prompt, preview: false)
+                card.setFrameOrigin(NSPoint(x: 0, y: (3 - index) * 124))
+                container.addSubview(card)
+                prompt = prompt.next(at: prompt.minutes + 10, after: .extended)
+            }
+            for dark in [false, true] {
+                panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                panel.displayIfNeeded()
+                let bitmap = container.bitmapImageRepForCachingDisplay(in: container.bounds)!
+                container.cacheDisplay(in: container.bounds, to: bitmap)
+                let name = "reminders-\(lang.rawValue)" + (dark ? "-dark" : "")
+                try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/\(name).png"))
+            }
+        }
     }
 
     // Generate documentation from the shipping views. Never capture the desktop
@@ -150,7 +324,7 @@ import AppKit
         session.advance(to: 0, selected: true, inputAt: 0)
         timer.update(TimerReadout(session, at: session.goal))
         container.addSubview(timer)
-        container.addSubview(ReminderView(minutes: 45, preview: false))
+        container.addSubview(ReminderView(ReminderPrompt(minutes: 45), preview: false))
         window.displayIfNeeded()
         let bitmap = container.bitmapImageRepForCachingDisplay(in: container.bounds)!
         container.cacheDisplay(in: container.bounds, to: bitmap)

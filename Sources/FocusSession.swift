@@ -23,21 +23,45 @@ struct FocusSession {
     private(set) var lastInput: TimeInterval?
     // Set for one observation, even if the same sample starts a new session.
     private(set) var automaticRestStart: TimeInterval?
-    private var followUp: TimeInterval?
+    private struct FollowUp {
+        let prompt: ReminderPrompt
+        var due: TimeInterval
+        var response: ReminderPrompt.Response = .unanswered
+    }
+    private var followUp: FollowUp?
 
     var started: Bool { lastInput != nil || elapsed > 0 }
     var workCutoff: TimeInterval? {
         guard selectedFront, phase == .measuring, let lastInput else { return nil }
         return lastInput + idleLimit
     }
-    var reminderAt: TimeInterval { followUp ?? goal }
+    var reminderAt: TimeInterval { followUp?.due ?? goal }
+    var reminderPrompt: ReminderPrompt? { followUp?.prompt }
     var hasReminded: Bool { followUp != nil }
 
-    /// One-time handoff of a running, pre-reminder timer during an upgrade.
+    /// One-time handoff of a running timer during an upgrade.
     /// Work totals are checkpointed by the old process and must not be replayed.
-    mutating func resumeAfterUpdate(seconds: Int) {
-        guard time == 0, !started, seconds > 0, Double(seconds) < goal else { return }
-        elapsed = Double(seconds)
+    mutating func resumeAfterUpdate(seconds: Int, followUpIn remaining: Int? = nil) {
+        guard time == 0, !started, seconds > 0, UInt32(exactly: seconds) != nil else { return }
+        let carried = TimeInterval(seconds)
+        if let remaining {
+            guard remaining > 0, TimeInterval(remaining) <= Self.extensionLength else { return }
+            let due = carried + TimeInterval(remaining)
+            let last = due - Self.extensionLength
+            guard last >= goal else { return }
+            // Older versions only expose the clock and countdown. Recover at
+            // most three transitions, without inventing an earlier response.
+            var prompt = ReminderPrompt(minutes: Int(last / 60))
+            var boundary = goal + Self.extensionLength
+            while boundary <= last && prompt.stage != .insistent {
+                prompt = prompt.next(at: prompt.minutes, after: .unanswered)
+                boundary += Self.extensionLength
+            }
+            followUp = FollowUp(prompt: prompt, due: due)
+        } else if carried >= goal {
+            return
+        }
+        elapsed = carried
         lastInput = time
     }
 
@@ -114,13 +138,23 @@ struct FocusSession {
             interruptions.returned(at: now)
         }
 
-        guard elapsed + 0.000_001 >= reminderAt else { return false }
-        extendFocus()
+        // Hold a due follow-up during a possible break. Fresh input releases
+        // it once, while five full idle minutes clear it in reset() above.
+        guard countdownEnd == nil, elapsed + 0.000_001 >= reminderAt else { return false }
+        let minutes = Int((elapsed + 0.000_001) / 60)
+        let prompt = followUp.map { $0.prompt.next(at: minutes, after: $0.response) }
+            ?? ReminderPrompt(minutes: minutes, session: generation)
+        followUp = FollowUp(prompt: prompt, due: elapsed + Self.extensionLength)
         return true
     }
 
     mutating func extendFocus() {
-        followUp = elapsed + Self.extensionLength
+        followUp?.response = .extended
+        followUp?.due = elapsed + Self.extensionLength
+    }
+
+    mutating func dismissReminder() {
+        followUp?.response = .dismissed
     }
 
     /// Display ticks are independent from these less frequent input checks.
@@ -132,7 +166,8 @@ struct FocusSession {
             return selectedFront ? 4 : nil
         }
         let idle = time - lastInput
-        let check = idle < idleLimit ? idleLimit - idle : (hasReminded ? 2 : min(60, idleLimit))
+        if countdownEnd != nil { return max(0, min(2, Self.restLength - idle)) }
+        let check = idle < idleLimit ? idleLimit - idle : min(60, idleLimit)
         return max(0, min(check, Self.restLength - idle, reminderAt - elapsed))
     }
 

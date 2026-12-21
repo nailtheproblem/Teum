@@ -1,6 +1,5 @@
 import AppKit
 import ServiceManagement
-import UniformTypeIdentifiers
 
 struct ActivitySource {
     var frontApp: () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
@@ -16,21 +15,21 @@ struct ActivitySource {
         )
     }
     var bannerIDs: () -> Set<UInt32>? = BannerWindows().sample
+    var screenLocked: () -> Bool = {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
 }
 
 final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    private static let initialApps = [
-        "com.t3tools.t3code": "T3 Code",
-        "com.google.Chrome": "Google Chrome",
-        "app.zen-browser.zen": "Zen"
-    ]
     private let goals = [25, 30, 45, 50, 60, 90]
     private let limits = [30, 60, 90, 120, 180]
     private let defaults: UserDefaults
     private let activity: ActivitySource
+    private let discoverApps: () -> [WorkApp]
     private let focusShortcut: FocusShortcut
     private let workspace = NSWorkspace.shared
-    private var apps = initialApps
+    private var apps: [String: String] = [:]
+    private(set) var settings: SettingsWindow?
     private(set) var session = FocusSession()
     private var timer: Timer?
     private var blockedBy = Set<String>()
@@ -47,6 +46,7 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var watchBanners = true
     private var advice = FocusAdvice()
     private var savedPrevious: InterruptionLog.Previous?
+    private let history: WorkHistory?
     private(set) var work: WorkLedger
     private(set) var workReport: WorkReport?
     private var workEnabled = true
@@ -56,24 +56,33 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
 
     init(defaults: UserDefaults = .standard, activity: ActivitySource = .init(),
-         focusShortcut: FocusShortcut? = nil) {
+         focusShortcut: FocusShortcut? = nil, history: WorkHistory? = nil,
+         discoverApps: @escaping () -> [WorkApp] = { WorkApp.installed() + WorkApp.running() }) {
+        self.discoverApps = discoverApps
         self.defaults = defaults
         self.activity = activity
         self.focusShortcut = focusShortcut ?? FocusShortcut(identifier: defaults.string(forKey: "focusShortcutID"))
-        self.work = WorkLedger(data: defaults.data(forKey: "todayWork"))
+        self.history = history
+        let enabled = !defaults.bool(forKey: "disableWorkTotals")
+        self.work = WorkLedger(data: enabled ? defaults.data(forKey: "todayWork") : nil, history: history)
         super.init()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if let saved = defaults.dictionary(forKey: "apps") as? [String: String] { apps = saved }
+        AppLanguage.current = AppLanguage(defaults: defaults)
+        let saved = defaults.dictionary(forKey: "apps") as? [String: String]
+        apps = saved ?? [:]
         let minutes = defaults.integer(forKey: "minutes")
         let limit = defaults.integer(forKey: "idleSeconds")
         if goals.contains(minutes) { session.goal = Double(minutes * 60) }
         if limits.contains(limit) { session.idleLimit = Double(limit) }
         let arguments = CommandLine.arguments
-        if let index = arguments.firstIndex(of: "--resume-seconds"), index + 1 < arguments.count,
-           let seconds = Int(arguments[index + 1]) {
-            session.resumeAfterUpdate(seconds: seconds)
+        func seconds(for option: String) -> Int? {
+            guard let index = arguments.firstIndex(of: option), index + 1 < arguments.count else { return nil }
+            return Int(arguments[index + 1])
+        }
+        if let elapsed = seconds(for: "--resume-seconds") {
+            session.resumeAfterUpdate(seconds: elapsed, followUpIn: seconds(for: "--follow-up-in"))
         }
         miniEnabled = !defaults.bool(forKey: "hideMiniTimer")
         loggingEnabled = !defaults.bool(forKey: "disableInterruptions")
@@ -110,10 +119,17 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 suspensionBehavior: .deliverImmediately
             )
         }
+        // A launch during a lock misses the original notification.
+        if activity.screenLocked() { blockedBy.insert("lock") }
         refresh()
+        if saved == nil { openSettings(onboarding: true) }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let settings {
+            settings.makeKeyAndOrderFront(nil)
+            return false
+        }
         setMiniEnabled(true)
         mini.reposition(reset: true)
         return false
@@ -183,8 +199,8 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let outsideApp = loggingEnabled && blockedBy.isEmpty && !selected ? frontID : nil
         if session.advance(to: now, selected: selected, inputAt: inputAt,
                            outsideApp: outsideApp, blocked: !blockedBy.isEmpty),
-           blockedBy.isEmpty {
-            showReminder(preview: false)
+           let prompt = session.reminderPrompt {
+            showReminder(prompt, preview: false)
         } else if wasExtended && !session.hasReminded {
             reminder.hide()
         }
@@ -192,8 +208,11 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if workEnabled {
             let day = work.today.start
             work.record(session, date: Date(), app: name, blocked: !blockedBy.isEmpty, inputAt: inputAt)
-            if day != work.today.start { workReport?.display(work.today) }
-            saveWork(force: !blockedBy.isEmpty || session.paused || session.automaticRestStart != nil)
+            let rolledOver = day != work.today.start
+            if rolledOver || (session.automaticRestStart != nil && workReport?.selectedDate != work.today.start) {
+                workReport?.display(work.today)
+            }
+            saveWork(force: rolledOver || !blockedBy.isEmpty || session.paused || session.automaticRestStart != nil)
         }
         #if TEUM_WIDGET
         widget.publish(session, work: work)
@@ -266,11 +285,11 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let state: String
         switch session.phase {
         case .measuring where session.countdownEnd != nil:
-            image = "cup.and.saucer"; state = "Checking for a break"
-        case .measuring: image = "timer.circle.fill"; state = "Tracking desk time"
-        case .paused: image = "pause.circle"; state = "Timer paused"
-        case .resting: image = "cup.and.saucer.fill"; state = "On a 5-minute break"
-        case .outside, .waiting: image = "timer"; state = "Waiting for activity"
+            image = "cup.and.saucer"; state = localized("Checking for a break", "휴식 여부 확인 중")
+        case .measuring: image = "timer.circle.fill"; state = localized("Tracking desk time", "사용 시간 측정 중")
+        case .paused: image = "pause.circle"; state = localized("Timer paused", "타이머 일시 정지")
+        case .resting: image = "cup.and.saucer.fill"; state = localized("On a 5-minute break", "5분 휴식 중")
+        case .outside, .waiting: image = "timer"; state = localized("Waiting for activity", "입력 대기 중")
         }
         if image != statusSymbol {
             statusSymbol = image
@@ -289,9 +308,8 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func showReminder(preview: Bool) {
-        let minutes = preview ? Int(session.goal / 60) : Int((session.elapsed + 0.000_001) / 60)
-        reminder.show(minutes: minutes, preview: preview,
+    private func showReminder(_ prompt: ReminderPrompt, preview: Bool) {
+        reminder.show(prompt, preview: preview,
                       avoiding: mini.isVisible ? mini.frame : nil) { [weak self] choice in
             guard let self else { return }
             switch choice {
@@ -301,6 +319,7 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.session.extendFocus()
                 self.refresh()
             case .rest: self.startRest()
+            case .dismiss: self.session.dismissReminder()
             }
         }
     }
@@ -317,26 +336,30 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(header)
         menu.addItem(.separator())
         if session.phase == .resting {
-            add(menu, "End Break", "play", #selector(resume))
+            add(menu, localized("End Break", "휴식 종료"), "play", #selector(resume))
         } else if session.paused {
-            add(menu, "Resume Timer", "play", #selector(resume))
+            add(menu, localized("Resume Timer", "타이머 재개"), "play", #selector(resume))
         } else {
-            add(menu, "Take a 5-Minute Break", "cup.and.saucer", #selector(startRest))
-            add(menu, "Pause Timer", "pause", #selector(pause))
+            let rest = add(menu, localized("Take a 5-Minute Break", "5분 휴식 시작"), nil, #selector(startRest))
+            if let cup = Artwork.Icon.coffee.image?.copy() as? NSImage {
+                cup.size = NSSize(width: 18, height: 18)
+                rest.image = cup
+            }
+            add(menu, localized("Pause Timer", "타이머 일시 정지"), "pause", #selector(pause))
         }
-        add(menu, "Reset Timer", "arrow.counterclockwise", #selector(reset))
+        add(menu, localized("Reset Timer", "타이머 초기화"), "arrow.counterclockwise", #selector(reset))
         addWorkMenu()
         addInterruptionsMenu()
         menu.addItem(.separator())
-        add(menu, "Work Apps  ·  \(apps.count)", "macwindow").submenu = appMenu
+        add(menu, localized("Work Apps  ·  \(apps.count)", "업무 앱  ·  \(apps.count)개"), "macwindow").submenu = appMenu
         let goalMenu = NSMenu()
         let limitMenu = NSMenu()
         for minutes in goals {
-            let row = add(goalMenu, "\(minutes) min", nil, #selector(changeGoal))
+            let row = add(goalMenu, localized("\(minutes) min", "\(minutes)분"), nil, #selector(changeGoal))
             row.tag = minutes
             row.state = session.goal == Double(minutes * 60) ? .on : .off
         }
-        let explanation = add(limitMenu, "Stop crediting work after inactivity")
+        let explanation = add(limitMenu, localized("Stop crediting work after inactivity", "입력이 없을 때 업무 시간 기록을 멈추는 기준"))
         explanation.isEnabled = false
         limitMenu.addItem(.separator())
         for seconds in limits {
@@ -345,17 +368,21 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             row.state = session.idleLimit == Double(seconds) ? .on : .off
         }
         limitMenu.addItem(.separator())
-        add(limitMenu, "5 minutes of inactivity resets desk time").isEnabled = false
-        add(menu, "Move Reminder  ·  \(Int(session.goal / 60)) min", "clock").submenu = goalMenu
-        add(menu, "Idle Threshold  ·  \(durationText(session.idleLimit))", "hourglass").submenu = limitMenu
-        add(menu, "Preview Reminder", "bell", #selector(preview))
+        add(limitMenu, localized("5 minutes of inactivity resets desk time", "5분간 입력이 없으면 타이머 초기화")).isEnabled = false
+        let goal = String(Int(session.goal / 60)) + localized(" min", "분")
+        add(menu, localized("Move Reminder", "휴식 알림") + "  ·  \(goal)", "clock").submenu = goalMenu
+        add(menu, localized("Idle Threshold", "입력 대기 시간") + "  ·  \(durationText(session.idleLimit))", "hourglass").submenu = limitMenu
+        add(menu, localized("Preview Reminder", "알림 미리 보기"), "bell", #selector(preview))
         menu.addItem(.separator())
-        add(menu, "Show Mini Timer", nil, #selector(toggleMini)).state = miniEnabled ? .on : .off
-        if miniEnabled { add(menu, "Move to Top Right", "arrow.up.right", #selector(pinMini)) }
+        add(menu, localized("Show Mini Timer", "미니 타이머 표시"), nil, #selector(toggleMini)).state = miniEnabled ? .on : .off
+        if miniEnabled { add(menu, localized("Move to Top Right", "오른쪽 상단으로 이동"), "arrow.up.right", #selector(pinMini)) }
         let loginState = SMAppService.mainApp.status
-        let title = loginState == .requiresApproval ? "Approve Launch at Login…" : "Launch at Login"
+        let title = loginState == .requiresApproval
+            ? localized("Approve Launch at Login…", "로그인 시 실행 승인…")
+            : localized("Launch at Login", "로그인 시 실행")
         add(menu, title, nil, #selector(toggleLogin)).state = loginState == .enabled ? .on : .off
-        add(menu, "Quit Teum", nil, #selector(quit)).keyEquivalent = "q"
+        add(menu, localized("Settings…", "설정…"), "gearshape", #selector(showSettings)).keyEquivalent = ","
+        add(menu, localized("Quit Teum", "Teum 종료"), nil, #selector(quit)).keyEquivalent = "q"
     }
 
     func menuWillOpen(_ requested: NSMenu) {
@@ -368,6 +395,7 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func saveWork(force: Bool = false) {
         guard workEnabled, let data = work.checkpoint(at: activity.now(), force: force) else { return }
+        history?.retryWrites()
         defaults.set(data, forKey: "todayWork")
     }
 
@@ -375,15 +403,17 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func addWorkMenu() {
         let report = NSMenu()
         let today = work.today
-        if workEnabled { add(menu, "Work Report…", "chart.bar.xaxis", #selector(showWorkReport)) }
-        let title = workEnabled ? "Work Today  ·  \(durationText(today.total))" : "Work Tracking Off"
+        if workEnabled { add(menu, localized("Work Report…", "업무 리포트…"), "chart.bar.xaxis", #selector(showWorkReport)) }
+        let title = workEnabled
+            ? localized("Work Today", "오늘의 업무") + "  ·  \(durationText(today.total))"
+            : localized("Work Tracking Off", "업무 시간 기록 꺼짐")
         add(menu, title, "chart.bar").submenu = report
         if workEnabled {
             let tasks = NSMenu()
-            let current = today.task.map { String($0.prefix(16)) + ($0.count > 16 ? "…" : "") } ?? "Unassigned"
-            add(menu, "Current Task  ·  \(current)", "tag").submenu = tasks
-            add(tasks, "New Task…", "plus", #selector(newTask))
-            add(tasks, "Unassigned", nil, #selector(chooseTask)).state = today.task == nil ? .on : .off
+            let current = today.task.map { String($0.prefix(16)) + ($0.count > 16 ? "…" : "") } ?? localized("Unassigned", "미지정")
+            add(menu, localized("Current Task  ·  \(current)", "현재 작업  ·  \(current)"), "tag").submenu = tasks
+            add(tasks, localized("New Task…", "새 작업…"), "plus", #selector(newTask))
+            add(tasks, localized("Unassigned", "미지정"), nil, #selector(chooseTask)).state = today.task == nil ? .on : .off
             var names = Set(today.tasks.keys)
             if let task = today.task { names.insert(task) }
             for name in names.sorted() {
@@ -394,7 +424,7 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             func breakdown(_ heading: String, _ values: [String: TimeInterval]) {
                 if #available(macOS 14.0, *) { report.addItem(.sectionHeader(title: heading)) }
                 else { add(report, heading).isEnabled = false }
-                if values.isEmpty { add(report, "No activity yet").isEnabled = false }
+                if values.isEmpty { add(report, localized("No activity yet", "기록 없음")).isEnabled = false }
                 for (index, entry) in WorkLedger.ranked(values).enumerated() {
                     let length = durationText(entry.value)
                     let row = add(report, "\(index + 1).  \(entry.key)    \(length)")
@@ -402,27 +432,45 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 report.addItem(.separator())
             }
-            breakdown("By App", today.apps)
-            breakdown("By Task", today.tasks)
+            breakdown(localized("By App", "앱별"), today.apps)
+            breakdown(localized("By Task", "작업별"), today.tasks)
             if today.unassigned >= 1 {
-                add(report, "Unassigned    \(durationText(today.unassigned))").isEnabled = false
+                add(report, localized("Unassigned", "미지정") + "    \(durationText(today.unassigned))").isEnabled = false
             }
-            add(report, "Clear Today’s Work", nil, #selector(clearWork))
+            add(report, localized("Clear Today’s Work", "오늘의 업무 기록 삭제"), nil, #selector(clearWork))
         }
-        add(report, "Track Work Time", nil, #selector(toggleWork)).state = workEnabled ? .on : .off
+        if workEnabled && history != nil {
+            add(report, localized("Clear Past Days…", "지난 날짜의 기록 삭제…"), nil, #selector(clearPastDays))
+        }
+        add(report, localized("Track Work Time", "업무 시간 기록"), nil, #selector(toggleWork)).state = workEnabled ? .on : .off
     }
 
     @objc private func showWorkReport() {
         guard workEnabled else { return }
         refresh()
-        let window = workReport ?? WorkReport()
+        let window = workReport ?? WorkReport(history: history)
+        if workReport == nil, let size = defaults.string(forKey: "reportSize") {
+            let wanted = NSSizeFromString(size)
+            if let screen = NSScreen.main?.visibleFrame, wanted.width >= window.contentMinSize.width,
+               wanted.height >= window.contentMinSize.height {
+                window.setContentSize(.init(width: min(wanted.width, screen.width),
+                                            height: min(wanted.height, screen.height)))
+                window.center()
+            }
+        }
         workReport = window
         window.onRefresh = { [weak self] in
             guard let self else { return }
             self.refresh()
+            self.history?.retryWrites()
             self.workReport?.display(self.work.today)
         }
-        window.onClose = { [weak self] in self?.workReport = nil }
+        window.onClose = { [weak self, weak window] in
+            if let size = window?.contentView?.bounds.size {
+                self?.defaults.set(NSStringFromSize(size), forKey: "reportSize")
+            }
+            self?.workReport = nil
+        }
         window.display(work.today)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -436,15 +484,15 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func newTask() {
         let alert = NSAlert()
-        alert.messageText = "New Task"
-        alert.informativeText = "Time in selected work apps will count toward this task."
+        alert.messageText = localized("New Task", "새 작업")
+        alert.informativeText = localized("Time in selected work apps will count toward this task.", "업무 앱 사용 시간을 이 작업에 기록합니다.")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 265, height: 24))
-        field.placeholderString = "Checkout redesign"
+        field.placeholderString = localized("Checkout redesign", "결제 화면 개편")
         field.maximumNumberOfLines = 1
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
-        alert.addButton(withTitle: "Start")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: localized("Start", "시작"))
+        alert.addButton(withTitle: localized("Cancel", "취소"))
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn,
               !field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -460,12 +508,35 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         defaults.removeObject(forKey: "todayWork")
     }
 
+    private func removeHistory(disabling: Bool) -> Bool {
+        let prompt = NSAlert()
+        prompt.messageText = disabling
+            ? localized("Turn off tracking and delete all work records?", "기록을 끄고 모든 업무 기록을 삭제할까요?")
+            : localized("Delete all past days?", "지난 날짜의 기록을 모두 삭제할까요?")
+        prompt.informativeText = disabling
+            ? localized("This removes today’s work and every saved report on this Mac.",
+                        "오늘의 업무와 이 Mac에 저장된 모든 업무 리포트가 삭제됩니다.")
+            : localized("Today’s work and the running timer will stay intact.", "오늘의 기록과 실행 중인 타이머는 유지됩니다.")
+        prompt.addButton(withTitle: localized("Cancel", "취소"))
+        prompt.addButton(withTitle: localized("Delete", "삭제")).hasDestructiveAction = true
+        NSApp.activate(ignoringOtherApps: true)
+        guard prompt.runModal() == .alertSecondButtonReturn else { return false }
+        do { try work.clearHistory(); return true }
+        catch { NSAlert(error: error).runModal(); return false }
+    }
+
+    @objc private func clearPastDays() {
+        refresh()
+        if removeHistory(disabling: false) { workReport?.goToday() }
+    }
+
     @objc private func toggleWork() {
+        if workEnabled, history?.hasDays == true, !removeHistory(disabling: true) { return }
         defaults.set(workEnabled, forKey: "disableWorkTotals")
         if workEnabled {
             workReport?.close()
             workEnabled = false
-            work = WorkLedger()
+            work = WorkLedger(history: history)
             defaults.removeObject(forKey: "todayWork")
         } else {
             workEnabled = true
@@ -476,7 +547,9 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func addInterruptionsMenu() {
         let submenu = NSMenu()
         let current = session.interruptions.includingOpenVisit(at: session.time)
-        let title = loggingEnabled ? "Interruptions  ·  \(current.total.description)" : "Interruptions Off"
+        let title = loggingEnabled
+            ? localized("Interruptions", "업무 중단") + "  ·  \(current.total.description)"
+            : localized("Interruptions Off", "업무 중단 기록 꺼짐")
         add(menu, title, "arrow.left.arrow.right").submenu = submenu
         func section(_ name: String, _ summary: InterruptionSummary) {
             let header = "\(name)  ·  \(summary.total.description)"
@@ -485,24 +558,25 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             } else {
                 add(submenu, header).isEnabled = false
             }
-            for (category, value) in [("KakaoTalk", summary.kakao), ("Other messaging apps", summary.messenger),
-                                      ("Other apps", summary.other)] {
+            for (category, value) in [(localized("KakaoTalk", "카카오톡"), summary.kakao),
+                                      (localized("Other messaging apps", "기타 메신저"), summary.messenger),
+                                      (localized("Other apps", "기타 앱"), summary.other)] {
                 add(submenu, "\(category)    \(value.description)").isEnabled = false
             }
             submenu.addItem(.separator())
         }
         if loggingEnabled {
-            section("This Session", current)
-            if let last = session.interruptions.previous { section("Previous Session", last.summary) }
-            add(submenu, "Clear Interruptions", nil, #selector(clearInterruptions))
+            section(localized("This Session", "현재 세션"), current)
+            if let last = session.interruptions.previous { section(localized("Previous Session", "이전 세션"), last.summary) }
+            add(submenu, localized("Clear Interruptions", "업무 중단 기록 삭제"), nil, #selector(clearInterruptions))
         }
-        add(submenu, "Track Interruptions", nil, #selector(toggleLogging)).state = loggingEnabled ? .on : .off
+        add(submenu, localized("Track Interruptions", "업무 중단 기록"), nil, #selector(toggleLogging)).state = loggingEnabled ? .on : .off
         submenu.addItem(.separator())
-        add(submenu, "Suggest Do Not Disturb", nil, #selector(toggleTips)).state = tipsEnabled ? .on : .off
+        add(submenu, localized("Suggest Do Not Disturb", "방해금지 모드 제안"), nil, #selector(toggleTips)).state = tipsEnabled ? .on : .off
         if tipsEnabled {
-            let row = add(submenu, "Detect Notification Bursts", nil, #selector(toggleBanners))
+            let row = add(submenu, localized("Detect Notification Bursts", "연속 알림 감지"), nil, #selector(toggleBanners))
             row.state = watchBanners ? .on : .off
-            row.toolTip = "Suggest Do Not Disturb after 4 or more banners in 2 minutes"
+            row.toolTip = localized("Suggest Do Not Disturb after 4 or more banners in 2 minutes", "2분 동안 알림이 4개 이상 표시되면 방해금지 모드 제안")
         }
     }
 
@@ -543,50 +617,71 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return row
     }
 
+    @objc private func showSettings() { openSettings(onboarding: false) }
+
+    private func openSettings(onboarding: Bool) {
+        if settings == nil {
+            let window = SettingsWindow(selected: apps, onboarding: onboarding,
+                                        language: AppLanguage.current, discover: discoverApps)
+            window.onSave = { [weak self] language, selected in
+                guard let self else { return }
+                self.defaults.set(language.rawValue, forKey: "language")
+                if AppLanguage.current != language {
+                    AppLanguage.current = language
+                    self.statusSymbol = ""
+                    self.mini.clock.translate()
+                    self.workReport?.translate()
+                }
+                self.setApps(selected)
+            }
+            window.onClose = { [weak self] in self?.settings = nil }
+            settings = window
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        settings?.makeKeyAndOrderFront(nil)
+    }
+
+    private func setApps(_ selected: [String: String]) {
+        apps = selected
+        defaults.set(apps, forKey: "apps")
+        refresh()
+    }
+
     private func populateApps() {
         appMenu.removeAllItems()
-        // Enumerate only while opening the picker. No running-app history.
-        var other: [String: String] = [:]
-        for app in workspace.runningApplications where app.activationPolicy == .regular {
-            guard let id = app.bundleIdentifier, let name = app.localizedName,
-                  apps[id] == nil, id != Bundle.main.bundleIdentifier else { continue }
-            other[id] = name
-        }
-        for group in [apps, other] where !group.isEmpty {
-            for (id, name) in group.sorted(by: { $0.value.localizedStandardCompare($1.value) == .orderedAscending }) {
-                let row = add(appMenu, name, nil, #selector(toggleApp))
-                row.state = apps[id] != nil ? .on : .off
-                row.representedObject = id
-                row.toolTip = id
+        add(appMenu, localized("Manage Work Apps…", "업무 앱 관리…"), "checklist", #selector(showSettings))
+        // While editing, direct changes would be overwritten by the pending selection.
+        guard settings == nil else { return }
+        appMenu.addItem(.separator())
+        let running = Dictionary(WorkApp.running().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let saved = apps.map { WorkApp(id: $0.key, name: $0.value, url: running[$0.key]?.url) }
+        let other = running.values.filter { apps[$0.id] == nil }
+        for group in [saved, other] where !group.isEmpty {
+            for app in group.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
+                let row = add(appMenu, app.name, nil, #selector(toggleApp))
+                row.image = app.icon(size: 18)
+                row.state = apps[app.id] != nil ? .on : .off
+                row.representedObject = app.id
+                row.toolTip = app.id
             }
             appMenu.addItem(.separator())
         }
-        add(appMenu, "Add Another App…", "plus", #selector(chooseApps))
+        add(appMenu, localized("Add Another App…", "다른 앱 추가…"), "plus", #selector(chooseApps))
     }
 
     @objc private func toggleApp(_ item: NSMenuItem) {
         guard let id = item.representedObject as? String else { return }
-        apps[id] = apps[id] == nil ? item.title : nil
-        defaults.set(apps, forKey: "apps")
-        refresh()
+        var selected = apps
+        selected[id] = selected[id] == nil ? item.title : nil
+        setApps(selected)
     }
 
     @objc private func chooseApps() {
-        let chooser = NSOpenPanel()
-        chooser.allowedContentTypes = [.applicationBundle]
-        chooser.allowsMultipleSelection = true
-        chooser.canChooseDirectories = false
-        chooser.directoryURL = URL(fileURLWithPath: "/Applications")
-        chooser.prompt = "Add"
-        chooser.title = "Select Work Apps"
-        NSApp.activate(ignoringOtherApps: true)
-        guard chooser.runModal() == .OK else { return }
-        for url in chooser.urls {
-            guard let id = Bundle(url: url)?.bundleIdentifier, id != Bundle.main.bundleIdentifier else { continue }
-            apps[id] = url.deletingPathExtension().lastPathComponent
-        }
-        defaults.set(apps, forKey: "apps")
-        refresh()
+        let additions = WorkApp.choose(language: .current)
+        guard !additions.isEmpty else { return }
+        var selected = apps
+        for app in additions where selected[app.id] == nil { selected[app.id] = app.name }
+        setApps(selected)
     }
 
     @objc private func changeGoal(_ item: NSMenuItem) {
@@ -631,7 +726,9 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refresh()
     }
 
-    @objc private func preview() { showReminder(preview: true) }
+    @objc private func preview() {
+        showReminder(ReminderPrompt(minutes: Int(session.goal / 60)), preview: true)
+    }
 
     private func setMiniEnabled(_ enabled: Bool) {
         miniEnabled = enabled
@@ -652,7 +749,7 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         } catch {
             let alert = NSAlert()
-            alert.messageText = "Couldn’t update Launch at Login"
+            alert.messageText = localized("Couldn’t update Launch at Login", "로그인 시 실행 설정을 변경할 수 없습니다")
             alert.informativeText = error.localizedDescription
             alert.runModal()
         }
