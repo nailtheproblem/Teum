@@ -5,7 +5,7 @@ body:
     attributes:
       value: |
         Remove personal task names, notifications and account details before posting.
-        For security or privacy issues, use [private reporting](https://github.com/EunHyeokJung/Teum/security/advisories/new).
+        For security or privacy issues, use [private reporting](https://github.com/nailtheproblem/Teum/security/advisories/new).
   - type: input
     id: versions
     attributes:
