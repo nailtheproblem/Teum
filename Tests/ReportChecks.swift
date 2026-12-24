@@ -8,6 +8,7 @@ import AppKit
         precondition(Artwork.day != nil && Artwork.dusk != nil && Artwork.day !== Artwork.dusk)
         precondition(Artwork.Icon.allCases.allSatisfy { $0.image?.isValid == true })
         try renderReminder()
+        try renderTimerHistory()
         try checkReminderLayouts()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -309,6 +310,73 @@ import AppKit
         }
     }
 
+    @MainActor private static func renderTimerHistory() throws {
+        let language = AppLanguage.current
+        defer { AppLanguage.current = language }
+        let timer = MiniTimerView()
+        let window = NSPanel(contentRect: timer.bounds, styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered, defer: false)
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.contentView = timer
+        var session = FocusSession()
+        var history = TimerHistory()
+        func observe(_ time: Double, _ input: Double) {
+            session.advance(to: time, selected: true, inputAt: input)
+            history.record(session, inputAt: input, blocked: false)
+        }
+        func snapshot(_ name: String, _ mode: MiniTimerMode, _ expected: String) throws {
+            let readout = TimerReadout(session, at: session.time, history: history, mode: mode)
+            precondition(readout.text == expected)
+            let ring = readout.phase == .resting ? TimerHistory.Ring() : history.ring(at: session.time)
+            timer.update(readout, ring: ring)
+            for dark in [false, true] {
+                AppLanguage.current = dark ? .korean : .english
+                timer.translate()
+                let label = readout.phase == .resting ? localized("Break remaining", "남은 휴식 시간") : mode.title(.current)
+                let value = timer.accessibilityValue() as! String
+                precondition(value.hasPrefix(label + " " + expected))
+                if ring.rest == 600 || ring.idle == 600 {
+                    let duration = ring.rest == 600 ? localized("Break 10m", "휴식 10분") : localized("Idle 10m", "입력 공백 10분")
+                    let tip = timer.view(timer, stringForToolTip: 0, point: .zero, userData: nil)
+                    precondition(value.contains(duration) && tip.contains(duration))
+                }
+                window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                window.displayIfNeeded()
+                let bitmap = timer.bitmapImageRepForCachingDisplay(in: timer.bounds)!
+                timer.cacheDisplay(in: timer.bounds, to: bitmap)
+                let path = ".build/mini-" + name + (dark ? "-dark" : "") + ".png"
+                try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+            }
+        }
+        for t in stride(from: 0.0, through: 3000, by: 30) { observe(t, t) }
+        let desk = (session, history)
+        observe(3060, 3000)
+        try snapshot("countdown", .elapsed, "04:00")
+        observe(3300, 3000)
+        precondition(session.nextDelay == 4)
+        for mode in MiniTimerMode.allCases {
+            let change = TimerReadout.nextChange(session, at: 3300.25, history: history, mode: mode)
+            precondition(change == (mode == .elapsed ? 0.75 : nil))
+        }
+        for t in stride(from: 3600.0, through: 4020, by: 60) { observe(t, t) }
+        try snapshot("elapsed", .elapsed, "67:00")
+        try snapshot("desk", .desk, "57:00")
+        try snapshot("current", .current, "07:00")
+        precondition(TimerReadout(session, at: session.time).text == "07:00")
+        observe(4025, 4025)
+        try snapshot("rest", .elapsed, "67:05")
+        (session, history) = desk
+        for t in stride(from: 3060.0, through: 3600, by: 60) {
+            observe(t, t.truncatingRemainder(dividingBy: 120) == 0 ? t : t - 60)
+        }
+        for t in stride(from: 3660.0, through: 4020, by: 60) { observe(t, t) }
+        observe(4025, 4025)
+        try snapshot("idle", .elapsed, "67:05")
+        for t in stride(from: 4080.0, through: 6000, by: 60) { observe(t, t) }
+        try snapshot("long", .elapsed, "100:00")
+    }
+
     // Generate documentation from the shipping views. Never capture the desktop
     // or read a real preferences domain when making public screenshots.
     @MainActor private static func renderReminder() throws {
@@ -322,7 +390,9 @@ import AppKit
         timer.setFrameOrigin(NSPoint(x: 252, y: 124))
         var session = FocusSession()
         session.advance(to: 0, selected: true, inputAt: 0)
-        timer.update(TimerReadout(session, at: session.goal))
+        var history = TimerHistory()
+        history.record(session, inputAt: 0, blocked: false)
+        timer.update(TimerReadout(session, at: session.goal), ring: history.ring(at: session.goal))
         container.addSubview(timer)
         container.addSubview(ReminderView(ReminderPrompt(minutes: 45), preview: false))
         window.displayIfNeeded()

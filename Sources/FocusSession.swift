@@ -20,6 +20,7 @@ struct FocusSession {
     private(set) var paused = false
     private var selectedFront = false
     private var suspended = false
+    private var lastWake: TimeInterval = 0
     private(set) var lastInput: TimeInterval?
     // Set for one observation, even if the same sample starts a new session.
     private(set) var automaticRestStart: TimeInterval?
@@ -32,7 +33,7 @@ struct FocusSession {
 
     var started: Bool { lastInput != nil || elapsed > 0 }
     var workCutoff: TimeInterval? {
-        guard selectedFront, phase == .measuring, let lastInput else { return nil }
+        guard selectedFront, phase == .measuring, let lastInput, lastInput >= lastWake else { return nil }
         return lastInput + idleLimit
     }
     var reminderAt: TimeInterval { followUp?.due ?? goal }
@@ -94,6 +95,7 @@ struct FocusSession {
         let endingBreak = restEnd
         time = now
         suspended = blocked
+        if wasSuspended && !blocked { lastWake = now }
         selectedFront = selected
         if paused { return false }
         if let end = restEnd {
@@ -103,7 +105,12 @@ struct FocusSession {
 
         let sample = inputAt.flatMap { t -> TimeInterval? in
             guard !blocked, t.isFinite, t <= now else { return nil }
-            if let endingBreak { return t >= endingBreak ? t : nil }
+            if let endingBreak {
+                guard t >= endingBreak else { return nil }
+                // A deadline that passed in sleep does not make events from
+                // the locked screen valid. Apply the normal wake filter below.
+                if !wasSuspended { return t }
+            }
             if wasSuspended || (lastInput == nil && !wasSelected) {
                 // The click that brought the app forward may precede the notification.
                 return t >= now - 1 ? now : nil
@@ -112,7 +119,9 @@ struct FocusSession {
         }
 
         if let lastInput, (sample ?? now) - lastInput >= Self.restLength {
-            automaticRestStart = lastInput
+            // A dark screen can wake without user input. Keep the five-minute
+            // deadline, but never reclaim time across a lock or sleep.
+            automaticRestStart = max(lastInput, lastWake)
             // Don't attribute the five minutes of inactivity to an open chat.
             interruptions.returned(at: lastInput)
             reset()
@@ -179,6 +188,7 @@ struct FocusSession {
         }
         elapsed = 0
         lastInput = nil
+        restEnd = nil
         followUp = nil
         selectedFront = false
     }

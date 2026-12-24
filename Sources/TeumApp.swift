@@ -32,6 +32,7 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var settings: SettingsWindow?
     private(set) var session = FocusSession()
     private var timer: Timer?
+    private var timerHistory = TimerHistory()
     private var blockedBy = Set<String>()
     private let reminder = Reminder()
     let menu = NSMenu()
@@ -41,6 +42,7 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var summary = SummaryView()
     private(set) lazy var mini = MiniTimerPanel(menu: menu)
     private var miniEnabled = true
+    private var miniMode: MiniTimerMode = .elapsed
     private var loggingEnabled = true
     private var tipsEnabled = true
     private var watchBanners = true
@@ -83,8 +85,10 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if let elapsed = seconds(for: "--resume-seconds") {
             session.resumeAfterUpdate(seconds: elapsed, followUpIn: seconds(for: "--follow-up-in"))
+            timerHistory = TimerHistory(carriedDesk: session.elapsed)
         }
         miniEnabled = !defaults.bool(forKey: "hideMiniTimer")
+        miniMode = MiniTimerMode(defaults: defaults)
         loggingEnabled = !defaults.bool(forKey: "disableInterruptions")
         workEnabled = !defaults.bool(forKey: "disableWorkTotals")
         tipsEnabled = !defaults.bool(forKey: "disableFocusTips")
@@ -191,7 +195,9 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let selected = name != nil && blockedBy.isEmpty
         let now = activity.now()
         var inputAt: TimeInterval?
-        if (selected || session.started || work.automaticRest) && blockedBy.isEmpty && !session.paused && (session.restEnd ?? 0) <= now {
+        // An app switch can end a break between checks, even with reports off.
+        let needsInput = selected || session.started || timerHistory.automaticRest || work.automaticRest
+        if needsInput && blockedBy.isEmpty && !session.paused && (session.restEnd ?? 0) <= now {
             let idle = activity.idle()
             if idle.isFinite && idle >= 0 { inputAt = now - idle }
         }
@@ -204,6 +210,7 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if wasExtended && !session.hasReminded {
             reminder.hide()
         }
+        timerHistory.record(session, inputAt: inputAt, blocked: !blockedBy.isEmpty)
         renderStatus(app: name)
         if workEnabled {
             let day = work.today.start
@@ -255,7 +262,9 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         timer = nil
         guard blockedBy.isEmpty, let nextCheck = session.nextDelay else { return }
         var delay = session.time + nextCheck - now
-        if (menuOpen || miniEnabled), let change = TimerReadout.nextChange(session, at: now) {
+        if (menuOpen || miniEnabled),
+           let change = TimerReadout.nextChange(session, at: now, history: timerHistory,
+                                                mode: menuOpen ? .current : miniMode) {
             delay = min(delay, change)
         } else if let sample = advice.nextSample {
             delay = min(delay, sample - now)
@@ -270,14 +279,18 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func tick() {
         let now = activity.now()
         // A visible clock needs new digits each second, not a new input query.
-        if !menuOpen, let deadline = session.nextDelay,
-           now < session.time + deadline, session.phase == .measuring || session.countdownEnd != nil {
-            if miniEnabled { mini.clock.update(TimerReadout(session, at: now)) }
+        if !menuOpen, let deadline = session.nextDelay, now < session.time + deadline {
+            if miniEnabled { updateMini(at: now) }
             if let sample = advice.nextSample, now + 0.05 >= sample { updateAdvice(at: now) }
             schedule(at: now)
         } else {
             refresh()
         }
+    }
+
+    private func updateMini(at now: TimeInterval) {
+        let readout = TimerReadout(session, at: now, history: timerHistory, mode: miniMode)
+        mini.clock.update(readout, ring: readout.phase == .resting ? .init() : timerHistory.ring(at: now))
     }
 
     private func renderStatus(app: String?) {
@@ -298,7 +311,7 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if menuOpen { summary.update(session, app: app, hasApps: !apps.isEmpty) }
         if miniEnabled && blockedBy.isEmpty {
-            mini.clock.update(TimerReadout(session, at: session.time))
+            updateMini(at: session.time)
             if !mini.isVisible {
                 mini.reposition()
                 mini.orderFrontRegardless()
@@ -368,7 +381,7 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             row.state = session.idleLimit == Double(seconds) ? .on : .off
         }
         limitMenu.addItem(.separator())
-        add(limitMenu, localized("5 minutes of inactivity resets desk time", "5분간 입력이 없으면 타이머 초기화")).isEnabled = false
+        add(limitMenu, localized("5 idle minutes reset the reminder", "5분간 입력이 없으면 휴식 알림 기준 초기화")).isEnabled = false
         let goal = String(Int(session.goal / 60)) + localized(" min", "분")
         add(menu, localized("Move Reminder", "휴식 알림") + "  ·  \(goal)", "clock").submenu = goalMenu
         add(menu, localized("Idle Threshold", "입력 대기 시간") + "  ·  \(durationText(session.idleLimit))", "hourglass").submenu = limitMenu
@@ -622,9 +635,11 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func openSettings(onboarding: Bool) {
         if settings == nil {
             let window = SettingsWindow(selected: apps, onboarding: onboarding,
-                                        language: AppLanguage.current, discover: discoverApps)
-            window.onSave = { [weak self] language, selected in
+                                        language: AppLanguage.current, mode: miniMode, discover: discoverApps)
+            window.onSave = { [weak self] language, mode, selected in
                 guard let self else { return }
+                self.miniMode = mode
+                self.defaults.set(mode.rawValue, forKey: MiniTimerMode.key)
                 self.defaults.set(language.rawValue, forKey: "language")
                 if AppLanguage.current != language {
                     AppLanguage.current = language
@@ -723,6 +738,7 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refresh()
         reminder.hide()
         session.reset()
+        timerHistory = TimerHistory()
         refresh()
     }
 

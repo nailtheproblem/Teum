@@ -8,6 +8,7 @@ struct LedgerLoad {
         let date = Date(timeIntervalSince1970: 0)
         var ledger = WorkLedger(date: date, calendar: calendar)
         var session = FocusSession()
+        var timer = TimerHistory()
         let names = ["T3 Code", "Chrome", "Zen", "KakaoTalk"]
         let tasks = ["Development", "Research", "Documentation"]
         var saves = 0
@@ -18,6 +19,7 @@ struct LedgerLoad {
             let work = app != "KakaoTalk"
             session.advance(to: t, selected: work, inputAt: t,
                             outsideApp: work ? nil : "com.kakao.KakaoTalkMac")
+            timer.record(session, inputAt: t, blocked: false)
             ledger.record(session, date: date.addingTimeInterval(t), app: work ? app : nil)
             if i % 600 == 0 { ledger.choose(tasks[(i / 600) % tasks.count]) }
             if let data = ledger.checkpoint(at: t) {
@@ -27,6 +29,9 @@ struct LedgerLoad {
         }
         precondition(ledger.today.apps.count == 3 && ledger.today.tasks.count == 3)
         precondition(session.elapsed == 36000 && ledger.today.total == 27000)
+        let ring = timer.ring(at: session.time)
+        precondition(ring.arcs.count == 1 && ring.desk == 3600 && ring.rest == 0)
+        precondition(timer.reading(.elapsed, session: session, at: session.time) == 36000)
         precondition(session.interruptions.current.kakao.seconds == 9000)
         precondition(ledger.today.spans.count == 60 && ledger.today.spans.allSatisfy { $0.seconds == 450 })
         precondition(ledger.today.hours.count == 10 && ledger.today.hours.values.allSatisfy {

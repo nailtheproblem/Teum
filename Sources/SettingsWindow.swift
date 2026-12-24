@@ -1,7 +1,7 @@
 import AppKit
 
 final class SettingsWindow: NSWindow, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
-    var onSave: ((AppLanguage, [String: String]) -> Void)?
+    var onSave: ((AppLanguage, MiniTimerMode, [String: String]) -> Void)?
     var onClose: (() -> Void)?
 
     private let onboarding: Bool
@@ -17,6 +17,9 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTableViewDataSource, N
     private var sidebar: [ScopeButton] = []
     private let languageLabel = NSTextField(labelWithString: "")
     private let languagePicker = NSPopUpButton()
+    private let timerLabel = NSTextField(labelWithString: "")
+    private let timerPicker = NSSegmentedControl()
+    private let timerExample = NSTextField(labelWithString: "")
     private let heading = NSTextField(labelWithString: "")
     private let detail = NSTextField(labelWithString: "")
     private let search = NSSearchField()
@@ -26,12 +29,12 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTableViewDataSource, N
     private let cancel = NSButton()
     private let save = NSButton()
 
-    init(selected: [String: String], onboarding: Bool, language: AppLanguage,
+    init(selected: [String: String], onboarding: Bool, language: AppLanguage, mode: MiniTimerMode,
          discover: @escaping () -> [WorkApp]) {
         self.onboarding = onboarding
         self.language = language
         selection = WorkAppSelection(selected: selected)
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 688, height: 628),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 688, height: 670),
                    styleMask: [.titled, .closable], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         delegate = self
@@ -42,14 +45,26 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTableViewDataSource, N
         }
 
         languageLabel.font = .systemFont(ofSize: 13, weight: .medium)
-        place(languageLabel, 22, 588, 220, 20)
+        place(languageLabel, 22, 632, 180, 20)
         languagePicker.addItems(withTitles: ["System", "한국어", "English"])
         languagePicker.target = self
         languagePicker.action = #selector(changeLanguage)
-        place(languagePicker, 480, 581, 190, 32)
+        place(languagePicker, 480, 625, 190, 32)
+        timerLabel.font = languageLabel.font
+        place(timerLabel, 22, 595, 180, 20)
+        timerPicker.segmentCount = MiniTimerMode.allCases.count
+        timerPicker.trackingMode = .selectOne
+        timerPicker.segmentDistribution = .fillEqually
+        timerPicker.selectedSegment = MiniTimerMode.allCases.firstIndex(of: mode)!
+        timerPicker.target = self
+        timerPicker.action = #selector(updateTimerExample)
+        place(timerPicker, 208, 590, 458, 30)
+        timerExample.font = .systemFont(ofSize: 12)
+        timerExample.textColor = .secondaryLabelColor
+        place(timerExample, 210, 569, 454, 18)
         let divider = NSBox()
         divider.boxType = .separator
-        place(divider, 24, 567, 640, 1)
+        place(divider, 24, 556, 640, 1)
 
         heading.font = .systemFont(ofSize: 21, weight: .bold)
         place(heading, 22, 519, 456, 30)
@@ -130,6 +145,12 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTableViewDataSource, N
         languagePicker.setAccessibilityLabel(languageLabel.stringValue)
         languagePicker.item(at: 0)?.title = text("System Default", "시스템 설정")
         languagePicker.selectItem(at: AppLanguage.allCases.firstIndex(of: language)!)
+        timerLabel.stringValue = text("Mini timer", "미니 타이머")
+        timerPicker.setAccessibilityLabel(timerLabel.stringValue)
+        for (index, mode) in MiniTimerMode.allCases.enumerated() {
+            timerPicker.setLabel(mode.title(language), forSegment: index)
+        }
+        updateTimerExample()
         heading.stringValue = onboarding ? text("Choose work apps", "업무 앱 선택") : text("Work apps", "업무 앱")
         detail.stringValue = text("The timer starts automatically when a selected app is in use.",
                                   "선택한 앱을 사용하면 타이머가 자동으로 시작됩니다.")
@@ -147,6 +168,20 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTableViewDataSource, N
         translate()
     }
 
+    private var timerMode: MiniTimerMode { MiniTimerMode.allCases[timerPicker.selectedSegment] }
+
+    @objc private func updateTimerExample() {
+        let example: String
+        switch timerMode {
+        case .elapsed: example = "67:00"
+        case .desk: example = "57:00"
+        case .current: example = "07:00"
+        }
+        timerExample.stringValue = language.text("50 min at desk · 10 min break · 7 min at desk",
+                                                "50분 사용 · 10분 휴식 · 7분 사용") + "  →  " + example
+        timerPicker.setAccessibilityHelp(timerExample.stringValue)
+    }
+
     @objc private func addApps() {
         let apps = WorkApp.choose(language: language)
         guard !apps.isEmpty else { return }
@@ -157,7 +192,7 @@ final class SettingsWindow: NSWindow, NSWindowDelegate, NSTableViewDataSource, N
     }
 
     @objc private func commit() {
-        onSave?(language, selection.selected)
+        onSave?(language, timerMode, selection.selected)
         close()
     }
 

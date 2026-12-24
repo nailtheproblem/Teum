@@ -10,7 +10,7 @@ The sidebar groups installed apps into categories such as **Development**, **Bro
 
 **Select All** and **Deselect All** apply only to visible matches in that category, including when a search is active. Individual checkboxes work across categories. Saved apps that are no longer available keep their names and show an initial in place of the app icon.
 
-Open **Settings…** from the timer menu to change either preference. The window previews the language immediately. **Save** applies both choices to Teum and **Cancel** discards the edits. An existing saved selection, including an empty list, skips setup on relaunch.
+Open **Settings…** from the timer menu to change the language, mini timer display or work apps. The window previews the language immediately. **Save** applies the choices to Teum and **Cancel** discards the edits. An existing saved selection, including an empty list, skips setup on relaunch.
 
 Teum scans the user, local and system Applications folders and includes running desktop apps when the picker opens. **Add Another App…** can select apps stored elsewhere. Only selected bundle identifiers and names are saved as preferences.
 
@@ -26,8 +26,22 @@ Choose **Work Apps** to add or remove running apps. **Manage Work Apps…** open
 | Idle Threshold | Work credit stops after 30, 60, 90, 120 or 180 seconds without input. The default is 60 seconds. |
 | Take a 5-Minute Break | Start a break immediately. Use End Break to return before the countdown finishes. |
 | Pause Timer | Keep the current desk time until Resume Timer. |
-| Reset Timer | End the current session without deleting today’s work. |
+| Reset Timer | End any break countdown and clear the current session, mini timer totals and ring. Today’s work stays in the report. |
 | Preview Reminder | Try the reminder sequence without changing your session. Click **10 More Minutes** to see the next message immediately. **Take a Break** or the close button ends the preview. |
+
+## Read the mini timer
+
+Choose **Settings… → Mini timer** to change the digits. After 50 minutes at the desk, a 10-minute break and 7 more minutes at the desk, the three choices show the following times.
+
+| Display | Example | Includes |
+| --- | --- | --- |
+| Elapsed time (default) | 67:00 | Desk time and breaks |
+| Total desk time | 57:00 | All stretches at the desk, including brief gaps in input |
+| Since last break | 07:00 | The current stretch used for movement reminders |
+
+Switching displays preserves the timer and the next reminder. The first two totals start over when you reset the timer or relaunch Teum. They exclude pauses, sleep, screen lock and waits for a new session. A break countdown temporarily takes over the display in every mode.
+
+The clock ring reads clockwise from the top. One turn covers the last 60 minutes. Mint marks activity, brown marks manual and confirmed automatic breaks, and pale tan marks observed input gaps that have yet to qualify as a break. Grey indicates untracked time. A 10-minute break fills one sixth of the ring. Hover for the durations, or open the menu to check progress towards the next reminder. The ring works with work tracking off and stays in memory only.
 
 ## When you keep working
 
@@ -47,7 +61,7 @@ See the four stages after choosing **10 More Minutes** in [English](images/remin
 
 **Desk time** continues across app switches, including time outside the selected apps. Brief gaps in input count toward the next reminder. After five minutes without input, the session ends. Following a reminder, the mini timer can show a provisional break countdown. Resuming before five minutes keeps the previous session.
 
-**Work time** counts only selected foreground apps up to the idle threshold. When a full five-minute idle break is confirmed, Teum reclassifies the provisional work after the last input as a break. Sleep, lock and manual pauses are excluded. Teum does not distinguish websites within a browser.
+**Work time** counts only selected foreground apps up to the idle threshold. When a full five-minute idle break is confirmed, Teum reclassifies the provisional work after the last input as a break. Sleep, lock and manual pauses are excluded. A lock or sleep closes the preceding interval. Work credit resumes on fresh input after wake. Teum does not distinguish websites within a browser.
 
 **Interruptions** count time spent outside work apps during a session. Visits shorter than a second are ignored. Teum separately totals KakaoTalk, other messaging apps and other apps. It cannot tell whether a message was read. Work and interruption totals need not add up to desk time because their idle rules differ.
 

@@ -16,13 +16,14 @@ struct AppChecks {
         prefs.set(Dictionary(uniqueKeysWithValues: zip(selected, ["T3 Code", "Google Chrome", "Zen"])), forKey: "apps")
         var front = "com.apple.finder"
         var time = 0.0
+        var idle = 0.0
         var realStart: TimeInterval?
         var reads = 0
         var scans = 0
         var visibleBanners = Set<UInt32>()
         let feed = ActivitySource(frontApp: { front }, now: {
             time + (realStart.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0)
-        }, idle: { reads += 1; return 0 }, bannerIDs: { scans += 1; return visibleBanners },
+        }, idle: { reads += 1; return idle }, bannerIDs: { scans += 1; return visibleBanners },
            screenLocked: { false })
         // Exercise the real Process/pipe path without changing the user's Focus.
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -124,7 +125,9 @@ struct AppChecks {
             refresh()
         }
         precondition(delegate.session.elapsed == 2655)
-        precondition(mini.isVisible && mini.clock.readout?.text == "44:15")
+        // Keep the original 20 seconds of desk time, excluding sleep and pause.
+        precondition(mini.isVisible && mini.clock.readout?.text == "44:35")
+        precondition(mini.clock.historyRing.rest == 0)
         front = "com.kakao.KakaoTalkMac"
         refresh()
         let workBeforeKakao = delegate.work.today.total
@@ -147,7 +150,7 @@ struct AppChecks {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.55))
         precondition(banners().count == 1)
         precondition(delegate.work.today.total == workBeforeKakao)
-        precondition(delegate.session.phase == .measuring && mini.clock.readout?.text == "45:00")
+        precondition(delegate.session.phase == .measuring && mini.clock.readout?.text == "45:20")
         precondition(!banners()[0].frame.intersects(mini.frame))
         precondition(NSWorkspace.shared.frontmostApplication?.processIdentifier == previousPID)
         let firstPrompt = delegate.session.reminderPrompt!
@@ -379,6 +382,60 @@ struct AppChecks {
         precondition(delegate.session.reminderPrompt?.heading == "That’s 60 minutes now")
         checkBanner(delegate.session.reminderPrompt!, preview: false)
         choose("Take a Break")
+        // The ring and the cumulative clock still work when work logging is off.
+        time += 300
+        front = selected[0]
+        refresh()
+        select(root, "Reset Timer")
+        for _ in 1...50 { time += 60; refresh() }
+        precondition(!mini.isVisible && !banners().isEmpty)
+        idle = 300
+        time += 300
+        refresh()
+        precondition(banners().isEmpty && !delegate.session.hasReminded)
+        idle = 0
+        time += 300
+        refresh()
+        for _ in 1...7 { time += 60; refresh() }
+        select(root, "Show Mini Timer")
+        precondition(mini.isVisible && mini.clock.readout?.text == "67:00")
+        precondition(abs(mini.clock.historyRing.rest - 600) < 0.001)
+        precondition(abs(delegate.session.elapsed - 420) < 0.001 && delegate.session.reminderAt == 3000)
+        precondition(prefs.data(forKey: "todayWork") == nil && delegate.work.today.total == 0)
+        select(root, "Reset Timer")
+        precondition(mini.clock.readout?.text == "00:00" && mini.clock.historyRing.arcs.isEmpty)
+        select(root, "Take a 5-Minute Break")
+        time += 15
+        refresh()
+        precondition(mini.clock.readout?.text == "04:45")
+        select(root, "Reset Timer")
+        precondition(delegate.session.restEnd == nil && mini.clock.readout?.text == "00:00")
+        precondition(mini.clock.historyRing.arcs.isEmpty)
+        // Return to an unselected app between two checks. The last input
+        // ends the break even when the work ledger is switched off.
+        time += 90
+        refresh()
+        idle = 300
+        time += 300
+        refresh()
+        let beforeIdleTick = reads
+        realStart = ProcessInfo.processInfo.systemUptime
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.35))
+        precondition(mini.clock.readout?.text == "06:31" && reads == beforeIdleTick)
+        realStart = nil
+        idle = 598
+        time += 298
+        refresh()
+        front = "com.apple.finder"
+        idle = 1
+        time += 3
+        refresh()
+        precondition(abs(mini.clock.historyRing.rest - 600) < 0.001)
+        precondition(mini.clock.readout?.text == "11:30" && !delegate.session.started)
+        let outsideReads = reads
+        time += 30
+        refresh()
+        precondition(reads == outsideReads && mini.clock.readout?.text == "11:30")
         let display = CGRect(x: 360, y: -900, width: 1440, height: 900)
         let banner = CGRect(x: 1420, y: -850, width: 360, height: 80)
         precondition(BannerWindows.matches(banner, layer: 23, on: display))

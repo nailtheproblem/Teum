@@ -4,8 +4,8 @@ Teum helps people who work across Mac apps remember to move and understand how t
 
 ## Everyday use
 
-1. Choose a language and work apps at setup. Change either later in Settings. A saved empty selection keeps the timer waiting.
-2. Start work in a selected app. Check desk time from the menu bar or draggable mini timer. Adjust the reminder goal, pause, reset or take a break from either menu.
+1. Choose a language, mini timer display and work apps at setup. Change them later in Settings. A saved empty selection keeps the timer waiting.
+2. Start work in a selected app. Check elapsed time on the draggable mini timer and the current stretch in the menu. Adjust the reminder goal, pause, reset or take a break from either menu.
 3. At the goal, show a friendly movement prompt. Continue working, take five minutes off or dismiss it. Leave the active app usable throughout.
 4. Review today or another recorded day by hour, app, optional task or interval. Use the calendar to find days with activity. Resize the report and move between hours by keyboard, pointer or trackpad. Tracking can be cleared or switched off. Frequent messaging or notification bursts can prompt a separate, optional Do Not Disturb suggestion.
 
@@ -25,6 +25,10 @@ At the default goal, uninterrupted desk time follows this sequence. Changing the
 The reminders use conversational Korean and English. A person who closes a banner may be busy. A person who misses it should get a fresh invitation without blame. Use elapsed time and the last response, without making claims about posture or pain. Preview lets people try the sequence immediately.
 
 While the mini timer counts a possible idle break, hold any follow-up. Resume prompting only if the person returns before five minutes. A full break or reset starts the next sequence gently.
+
+The floating timer includes breaks by default. After 50 minutes at the desk, a ten-minute break and seven more minutes at the desk, it reads 67:00. Settings can show 57:00 of cumulative desk time or 07:00 since the break. In every mode a coffee-brown arc marks the ten minutes of rest in the last hour. Shorter gaps stay visible without delaying reminders. Hover for durations. The menu keeps the current stretch and reminder progress ring.
+
+The timer stays independent of work logging. Lock and sleep close the current interval. A screen waking on its own cannot grant fresh work credit.
 
 ## Boundaries
 

@@ -36,7 +36,7 @@ The downloadable app is ad-hoc signed and has no Apple notarization. If macOS bl
 
 1. On first launch, choose **System Default**, **한국어** or **English**. Browse installed apps by category or search by name. Select individual apps or use **Select All** in a category, then click **Get Started**.
 2. Start using a selected app. The clock starts automatically. In **Preview Reminder**, click **10 More Minutes** to try each [reminder stage](docs/guide.md#when-you-keep-working) without changing the timer.
-3. Click the small timer or menu bar icon and open **Settings…** to change the language or work apps. Click **Save** to apply changes without restarting.
+3. Click the small timer or menu bar icon and open **Settings…** to change the language, [mini timer display](docs/guide.md#read-the-mini-timer) or work apps. Click **Save** to apply changes without restarting.
 4. Use **Current Task → New Task…** to group work across apps. Task names are optional.
 
 | Action | What happens |

@@ -47,8 +47,14 @@ import AppKit
         draft.merge(installed, select: true)
         precondition(draft.selected.count == 3)
         precondition(AppLanguage(defaults: prefs) == .system)
+        precondition(MiniTimerMode(defaults: prefs) == .elapsed)
+        prefs.set("unknown-mode", forKey: MiniTimerMode.key)
+        precondition(MiniTimerMode(defaults: prefs) == .elapsed)
+        prefs.removeObject(forKey: MiniTimerMode.key)
 
-        let feed = ActivitySource(frontApp: { "test.editor" }, now: { 1 }, idle: { 0 },
+        var time = 1.0
+        var idle = 0.0
+        let feed = ActivitySource(frontApp: { "test.editor" }, now: { time }, idle: { idle },
                                   bannerIDs: { nil }, screenLocked: { false })
         let delegate = TeumApp(defaults: prefs, activity: feed, discoverApps: {
             installed.map { WorkApp(id: $0.id, name: $0.name, url: nil, category: $0.category) } + ["Slack", "Figma", "Discord", "Gmail", "Spotify", "ChatGPT", "Safari", "Terminal"].map {
@@ -81,6 +87,15 @@ import AppKit
             picker.selectItem(withTitle: name)
             precondition(picker.sendAction(picker.action, to: picker.target))
         }
+        func changeMode(_ mode: MiniTimerMode, example: String) {
+            let picker = control(NSSegmentedControl.self)
+            picker.selectedSegment = MiniTimerMode.allCases.firstIndex(of: mode)!
+            precondition(picker.sendAction(picker.action, to: picker.target))
+            precondition(picker.accessibilityHelp()?.hasSuffix(example) == true)
+            let label = delegate.settings!.contentView!.subviews.compactMap { $0 as? NSTextField }
+                .first { $0.stringValue.hasSuffix(example) }!
+            precondition(label.intrinsicContentSize.width <= label.bounds.width)
+        }
         func select(_ title: String) {
             delegate.menuNeedsUpdate(delegate.menu)
             let item = delegate.menu.item(withTitle: title)!
@@ -107,6 +122,10 @@ import AppKit
 
         let table = waitForApps()
         changeLanguage("English")
+        precondition(control(NSSegmentedControl.self).selectedSegment == 0)
+        precondition(control(NSSegmentedControl.self).label(forSegment: 0) == "Elapsed time")
+        changeMode(.current, example: "07:00")
+        changeMode(.elapsed, example: "67:00")
         precondition(!button("Get Started").isEnabled)
         try snapshot("setup", dark: false)
         func rowButton(_ index: Int) -> NSButton {
@@ -124,6 +143,8 @@ import AppKit
         precondition(rowButton(1).state == .on && rowButton(2).state == .on)
         precondition(rowButton(0).title == "Deselect All")
         changeLanguage("한국어")
+        precondition(control(NSSegmentedControl.self).label(forSegment: 1) == "누적 사용 시간")
+        precondition(prefs.object(forKey: MiniTimerMode.key) == nil)
         precondition(table.numberOfRows == 3 && rowButton(0).title == "모두 해제")
         rowButton(0).performClick(nil)
         button("소셜 · 메신저").performClick(nil)
@@ -155,15 +176,45 @@ import AppKit
         select("설정…")
         _ = waitForApps()
         precondition(button("선택됨").accessibilityLabel() == "선택됨, 2")
+        changeMode(.desk, example: "57:00")
         changeLanguage("English")
+        precondition(control(NSSegmentedControl.self).selectedSegment == 1)
         button("Cancel").performClick(nil)
         precondition(AppLanguage.current == .korean && delegate.settings == nil)
+        precondition(MiniTimerMode(defaults: prefs) == .elapsed)
         select("설정…")
         changeLanguage("English")
         button("Save").performClick(nil)
         precondition(delegate.workReport?.title == "Teum · Work Report")
         precondition(AppLanguage(defaults: prefs) == .english && delegate.session.phase == .measuring)
         delegate.workReport?.close()
-        print("Settings checks passed: categories, bulk selection, icons, discovery, onboarding, search, selection, persistence, cancel, live language changes")
+        // A single history must survive repeated preference changes, including
+        // a return after a ten-minute automatic break.
+        func advance(_ seconds: Double, gap: Double = 0) {
+            time += seconds
+            idle = gap
+            delegate.menuNeedsUpdate(delegate.menu)
+        }
+        for _ in 0..<5 { advance(60) }
+        advance(300, gap: 300)
+        advance(300)
+        for _ in 0..<7 { advance(60) }
+        let ring = delegate.mini.clock.historyRing
+        let work = delegate.work.today.total
+        precondition(ring.rest == 600 && delegate.mini.clock.readout?.text == "22:00")
+        for (mode, example, expected) in [(MiniTimerMode.desk, "57:00", "12:00"),
+                                          (.current, "07:00", "07:00"), (.elapsed, "67:00", "22:00")] {
+            select("Settings…")
+            let saved = MiniTimerMode(defaults: prefs)
+            precondition(control(NSSegmentedControl.self).selectedSegment == MiniTimerMode.allCases.firstIndex(of: saved))
+            changeMode(mode, example: example)
+            precondition(MiniTimerMode(defaults: prefs) == saved)
+            button("Save").performClick(nil)
+            precondition(MiniTimerMode(defaults: prefs) == mode && delegate.settings == nil)
+            precondition(delegate.mini.clock.readout?.text == expected && delegate.mini.clock.historyRing == ring)
+            precondition(delegate.session.elapsed == 420 && delegate.session.reminderAt == 2700)
+            precondition(delegate.work.today.total == work)
+        }
+        print("Settings checks passed: onboarding, app selection, languages, cancel, save and live mini timer modes")
     }
 }
