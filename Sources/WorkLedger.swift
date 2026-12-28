@@ -78,8 +78,8 @@ struct WorkLedger {
         mutating func append(_ span: Span, continuing: Bool, app: String? = nil) {
             if buckets == nil { buckets = hours }
             Self.split(span, offset: span.start.timeIntervalSince(start), app: app, into: &buckets!)
-            if continuing, let index = history?.indices.last,
-               history?[index].kind == span.kind, history?[index].task == span.task {
+            if continuing, let index = history?.indices.last, let last = history?[index],
+               last.kind == span.kind, last.task == span.task, span.end >= last.end {
                 history?[index].end = span.end
                 history?[index].seconds += span.seconds
             } else {
@@ -93,10 +93,14 @@ struct WorkLedger {
     private(set) var today: Day
     private var active: (app: String, start: TimeInterval, cutoff: TimeInterval)?
     private var nextDay: Date
+    // Freeze the monotonic split once made. A wall-clock correction during
+    // a pending break must not move seconds from one report to the other.
+    private var dayBoundary: TimeInterval = 0
     private var lastSave: TimeInterval = 0
     private var dirty = false
     private let calendar: Calendar
     private var previous: TimeInterval?
+    private var previousDate: Date?
     private var manualEnd: TimeInterval?
     private(set) var automaticRest = false
     private var canJoin = false
@@ -105,9 +109,9 @@ struct WorkLedger {
     // This copy-on-write snapshot is never written to disk.
     private var provisional: (input: TimeInterval, day: Day)?
     private let history: WorkHistory?
-    // A break can be confirmed just after a rollover. Keep the pre-input
-    // state until the next input or the end of that five-minute window.
-    private var pendingBreak: (input: TimeInterval, end: Date, seconds: TimeInterval, day: Day)?
+    // Usually just yesterday. A clock adjustment can revisit the same day
+    // while the five-minute gap is still provisional.
+    private var pendingBreak: (input: TimeInterval, days: [Date: Day])?
     private var wasBlocked = false
     private var lastApp: String?
     private var generation: UInt64?
@@ -118,11 +122,19 @@ struct WorkLedger {
         self.calendar = calendar
         let start = calendar.startOfDay(for: date)
         let saved = data.flatMap { try? JSONDecoder().decode(Day.self, from: $0) }
-        if let saved, saved.start < start { history?.save(saved) }
-        if let saved, saved.start == start { today = saved }
-        else { today = Day(start: start) }
+        if let saved, saved.start != start {
+            history?.recover(saved)
+            today = history?.load(start) ?? Day(start: start)
+            today.task = nil
+        } else if let saved, let archived = history?.preferredArchive(over: saved) {
+            // Restore the more complete report without changing the user's selection.
+            today = archived
+            today.task = saved.task
+        } else {
+            today = saved ?? Day(start: start)
+        }
         nextDay = calendar.date(byAdding: .day, value: 1, to: start)!
-        dirty = data != nil && saved?.start != start
+        dirty = data != nil && today != saved
     }
 
     /// Settle the preceding slice on the existing activation / idle checks.
@@ -132,36 +144,38 @@ struct WorkLedger {
         let now = session.time
         guard now >= (previous ?? 0) else { return }
         if previous == nil { earliest = now }
-        let confirmed = wasBlocked || blocked ? nil : session.automaticRestStart
+        let confirmed = wasBlocked ? nil : session.automaticRestStart
         if let pending = pendingBreak {
             if confirmed == pending.input {
-                var corrected = pending.day
-                corrected.append(Span(kind: .automatic, start: pending.end.addingTimeInterval(-pending.seconds),
-                                      end: pending.end, seconds: pending.seconds, task: nil), continuing: false)
-                history?.save(corrected)
+                for day in pending.days.values {
+                    if day.start == today.start { provisional = (pending.input, day) }
+                    else { history?.save(day) }
+                }
             }
-            if session.lastInput != pending.input || confirmed != nil || blocked { pendingBreak = nil }
+            if session.pendingRestStart != pending.input || confirmed != nil || blocked { pendingBreak = nil }
         }
-        let rollover = date >= nextDay
-        if rollover || date < today.start {
-            if rollover, let previous {
-                let boundary = now - date.timeIntervalSince(nextDay)
-                if boundary > previous {
-                    settle(session, date: date, app: app, blocked: blocked, inputAt: inputAt,
-                           confirmed: confirmed, until: boundary)
+        if date >= nextDay || date < today.start {
+            let target = calendar.startOfDay(for: date)
+            let prior = previous ?? now
+            repeat {
+                let boundary = date >= nextDay ? max(prior, now - date.timeIntervalSince(nextDay)) : prior
+                let end = boundary > prior ? nextDay : previousDate ?? nextDay
+                if previous != nil, boundary > prior || confirmed != nil {
+                    settle(session, date: end.addingTimeInterval(now - boundary), app: app, blocked: blocked,
+                           inputAt: inputAt, confirmed: confirmed, until: boundary)
                 }
-                if let input = session.lastInput, confirmed == nil, !blocked, !wasBlocked,
-                   input >= earliest, input < boundary, boundary - input < FocusSession.restLength {
-                    pendingBreak = (input, nextDay, boundary - input, provisional?.day ?? today)
-                }
-            }
-            history?.save(today)
-            let start = calendar.startOfDay(for: date)
-            today = history?.load(start) ?? Day(start: start)
-            today.task = nil
-            nextDay = calendar.date(byAdding: .day, value: 1, to: start)!
-            provisional = nil
-            canJoin = false
+                if !blocked && !wasBlocked { rememberGap(session, until: boundary, end: end) }
+                history?.save(today)
+                // Only an open break can span a full intervening day.
+                // Skip unobserved days on sleep or a calendar jump.
+                let start = boundary > prior && automaticRest ? nextDay : target
+                today = history?.load(start) ?? Day(start: start)
+                today.task = nil
+                dayBoundary = boundary
+                nextDay = calendar.date(byAdding: .day, value: 1, to: start)!
+                provisional = nil
+                canJoin = false
+            } while date >= nextDay
             dirty = true
         }
         settle(session, date: date, app: app, blocked: blocked, inputAt: inputAt,
@@ -173,17 +187,30 @@ struct WorkLedger {
         }
         manualEnd = session.restEnd
         previous = now
+        previousDate = date
         wasBlocked = blocked
         if blocked || session.paused || (!session.started && manualEnd == nil && !automaticRest) {
             separate(at: now)
         }
     }
 
+    private mutating func rememberGap(_ session: FocusSession, until boundary: TimeInterval, end: Date) {
+        guard let input = session.pendingRestStart, input >= earliest, input < boundary,
+              boundary - input < FocusSession.restLength else { return }
+        let seconds = boundary - max(input, dayBoundary)
+        guard seconds > 0 else { return }
+        if pendingBreak == nil { pendingBreak = (input, [:]) }
+        var corrected = pendingBreak?.days[today.start] ?? provisional?.day ?? today
+        corrected.append(Span(kind: .automatic, start: max(today.start, end.addingTimeInterval(-seconds)),
+                              end: end, seconds: seconds, task: nil), continuing: false)
+        pendingBreak?.days[today.start] = corrected
+    }
+
     private mutating func settle(_ session: FocusSession, date: Date, app: String?, blocked: Bool,
                                  inputAt: TimeInterval?, confirmed: TimeInterval?, until: TimeInterval) {
         let now = session.time
-        let dayStart = now - date.timeIntervalSince(today.start)
-        let prior = max(previous ?? now, dayStart)
+        let observedFrom = previous ?? now
+        let prior = max(observedFrom, dayBoundary)
         let input = confirmed ?? session.lastInput
         if let snapshot = provisional, confirmed == snapshot.input {
             let task = today.task
@@ -194,7 +221,7 @@ struct WorkLedger {
         if provisional?.input != input || confirmed != nil { provisional = nil }
 
         if let active {
-            let start = max(active.start, dayStart)
+            let start = max(active.start, dayBoundary)
             let end = min(until, active.cutoff, confirmed ?? now)
             // Split only the part after the last real input. A five-minute
             // break can then reclaim this time without double counting it.
@@ -217,17 +244,18 @@ struct WorkLedger {
             automaticRest = true
         }
         if automaticRest {
-            let start = max(confirmed ?? prior, dayStart, earliest)
-            let returned = session.lastInput ?? inputAt.flatMap { $0 > prior ? $0 : nil }
+            let start = max(confirmed ?? prior, dayBoundary, earliest)
+            let returned = session.lastInput ?? inputAt.flatMap { $0 > observedFrom && $0 <= now ? $0 : nil }
             append(.automatic, start, min(until, returned ?? until), now, date)
-            if returned != nil || app == nil || session.restEnd != nil { automaticRest = false }
+            // Both sides of midnight need the same return timestamp.
+            if until == now, returned != nil || app == nil || session.restEnd != nil { automaticRest = false }
         }
 
         // A return can fall between two idle checks. Credit only time after
         // the actual input, and only if the same work app stayed in front.
         if let app, lastApp == app, !blocked, !wasBlocked, let input = session.lastInput,
-           input > prior, input < until, let cutoff = session.workCutoff {
-            let start = max(input, active?.cutoff ?? prior)
+           input > observedFrom, input < until, let cutoff = session.workCutoff {
+            let start = max(prior, input, active?.cutoff ?? prior)
             let end = min(until, cutoff)
             if end > start {
                 if provisional == nil { provisional = (input, today) }
@@ -259,8 +287,9 @@ struct WorkLedger {
     private mutating func append(_ kind: Span.Kind, _ start: TimeInterval, _ end: TimeInterval,
                                  _ now: TimeInterval, _ date: Date, app: String? = nil) {
         guard end > start else { return }
-        today.append(Span(kind: kind, start: date.addingTimeInterval(start - now),
-                          end: date.addingTimeInterval(end - now), seconds: end - start,
+        let wallStart = max(today.start, date.addingTimeInterval(start - now))
+        today.append(Span(kind: kind, start: wallStart,
+                          end: max(wallStart, date.addingTimeInterval(end - now)), seconds: end - start,
                           task: kind == .work ? today.task : nil), continuing: canJoin, app: app)
         canJoin = true
         dirty = true
@@ -272,7 +301,9 @@ struct WorkLedger {
         dirty = true
     }
 
-    mutating func clear() {
+    mutating func clear() throws {
+        try history?.clear(day: today.start)
+        pendingBreak?.days.removeValue(forKey: today.start)
         today = Day(start: today.start)
         separate(at: previous ?? 0)
         dirty = true

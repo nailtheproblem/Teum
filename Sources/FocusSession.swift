@@ -20,7 +20,7 @@ struct FocusSession {
     private(set) var paused = false
     private var selectedFront = false
     private var suspended = false
-    private var lastWake: TimeInterval = 0
+    private var lastWake: TimeInterval = -.infinity
     private(set) var lastInput: TimeInterval?
     // Set for one observation, even if the same sample starts a new session.
     private(set) var automaticRestStart: TimeInterval?
@@ -32,6 +32,8 @@ struct FocusSession {
     private var followUp: FollowUp?
 
     var started: Bool { lastInput != nil || elapsed > 0 }
+    // Only this part of an input gap is still eligible for reclassification.
+    var pendingRestStart: TimeInterval? { lastInput.map { max($0, lastWake) } }
     var workCutoff: TimeInterval? {
         guard selectedFront, phase == .measuring, let lastInput, lastInput >= lastWake else { return nil }
         return lastInput + idleLimit
@@ -104,12 +106,10 @@ struct FocusSession {
         }
 
         let sample = inputAt.flatMap { t -> TimeInterval? in
-            guard !blocked, t.isFinite, t <= now else { return nil }
+            guard !blocked, t.isFinite, t >= lastWake, t <= now else { return nil }
             if let endingBreak {
                 guard t >= endingBreak else { return nil }
-                // A deadline that passed in sleep does not make events from
-                // the locked screen valid. Apply the normal wake filter below.
-                if !wasSuspended { return t }
+                return t
             }
             if wasSuspended || (lastInput == nil && !wasSelected) {
                 // The click that brought the app forward may precede the notification.
@@ -121,7 +121,7 @@ struct FocusSession {
         if let lastInput, (sample ?? now) - lastInput >= Self.restLength {
             // A dark screen can wake without user input. Keep the five-minute
             // deadline, but never reclaim time across a lock or sleep.
-            automaticRestStart = max(lastInput, lastWake)
+            automaticRestStart = pendingRestStart
             // Don't attribute the five minutes of inactivity to an open chat.
             interruptions.returned(at: lastInput)
             reset()

@@ -516,7 +516,8 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func clearWork() {
         refresh()
-        work.clear()
+        do { try work.clear() }
+        catch { NSAlert(error: error).runModal(); return }
         workReport?.display(work.today)
         defaults.removeObject(forKey: "todayWork")
     }

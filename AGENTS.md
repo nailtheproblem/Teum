@@ -13,6 +13,7 @@ Keep project knowledge in this repository. A contributor should be able to resum
 
 - Keep timing decisions in Foundation code. Use the existing activity samples and one-shot scheduling in `TeumApp`. Test boundaries with a simulated clock.
 - Keep activity local. Use synthetic data, isolated preferences and mock shortcuts for tests and screenshots.
+- For report recovery changes, test relaunches on the checkpoint date and on another date. Check the visible report and its saved copy after the next midnight in a temporary directory.
 - Preserve native AppKit behavior, accessible labels, light and dark appearances, and English and Korean strings. Reminders must leave keyboard focus in the foreground app.
 - Use neutral UI copy unless the design or request calls for another voice. Movement reminders intentionally speak like a friend. Only show status indicators for meaningful changing states. Avoid decorative overlines and playback controls unless requested.
 - Run `make check` and, for UI work, `make check-ui` in a desktop session. Inspect the affected snapshots under `.build/`.

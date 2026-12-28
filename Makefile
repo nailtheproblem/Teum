@@ -55,7 +55,7 @@ check: test check-load build check-widget
 
 test:
 	mkdir -p .build
-	$(NATIVE) $(CORE) Tests/FocusSessionTests.swift -o .build/test-session
+	$(NATIVE) $(CORE) Tests/FocusSessionTests.swift Tests/ClockBoundaryTests.swift -o .build/test-session
 	.build/test-session
 
 check-load:

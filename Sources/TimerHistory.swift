@@ -102,6 +102,11 @@ struct TimerHistory {
             availableSince = max(availableSince, finished)
         }
         if wasBlocked { availableSince = now }
+        // A lock can be the first observation at the five-minute deadline.
+        // Confirm the unlocked part before closing it. Never backdate on wake.
+        if let start = session.automaticRestStart, start >= availableSince, !wasBlocked {
+            mark(.rest, at: start)
+        }
         if blocked || session.paused {
             mark(.inactive, at: now)
             availableSince = now
@@ -112,11 +117,7 @@ struct TimerHistory {
             return
         }
 
-        // Confirmation replaces the provisional colour all the way back to
-        // the last input. A single late sample can also contain the return.
-        if let start = session.automaticRestStart, start >= availableSince, !wasBlocked {
-            mark(.rest, at: start)
-        }
+        // The same late sample may also contain the return.
         if let input = session.lastInput {
             let since = max(availableSince, input)
             mark(now - since >= session.idleLimit ? .idle : .desk, at: since)

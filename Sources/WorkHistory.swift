@@ -26,6 +26,25 @@ final class WorkHistory {
         return String(format: "%04d-%02d-%02d.json", parts.year!, parts.month!, parts.day!)
     }
 
+    // A rollover can finish before the preferences checkpoint is replaced.
+    // After a clock rewind the longer record can have an earlier end date.
+    func preferredArchive(over checkpoint: Day) -> Day? {
+        guard checkpoint.hasActivity, let existing = load(checkpoint.start) else { return nil }
+        func duration(_ day: Day) -> TimeInterval {
+            day.hours.values.reduce(day.total) { $0 + $1.rest }
+        }
+        let difference = duration(existing) - duration(checkpoint)
+        // At equal coverage prefer a confirmed break over provisional work.
+        if difference > 0.000_001 || (abs(difference) <= 0.000_001 && existing.total <= checkpoint.total) {
+            return existing
+        }
+        return nil
+    }
+
+    func recover(_ checkpoint: Day) {
+        if preferredArchive(over: checkpoint) == nil { save(checkpoint) }
+    }
+
     func save(_ day: Day) {
         guard day.hasActivity else { return }
         let name = key(day.start)
@@ -82,6 +101,14 @@ final class WorkHistory {
             }
         }
         return saved
+    }
+
+    // A clock adjustment can bring an already archived date back to today.
+    func clear(day: Date) throws {
+        let name = key(day)
+        do { try FileManager.default.removeItem(at: directory.appendingPathComponent(name)) }
+        catch CocoaError.fileNoSuchFile { }
+        unsaved.removeValue(forKey: name)
     }
 
     func clear() throws {
