@@ -9,6 +9,7 @@ import AppKit
         precondition(Artwork.Icon.allCases.allSatisfy { $0.image?.isValid == true })
         try renderReminder()
         try renderTimerHistory()
+        checkTimerEdges()
         try checkReminderLayouts()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -313,12 +314,9 @@ import AppKit
     @MainActor private static func renderTimerHistory() throws {
         let language = AppLanguage.current
         defer { AppLanguage.current = language }
-        let timer = MiniTimerView()
-        let window = NSPanel(contentRect: timer.bounds, styleMask: [.borderless, .nonactivatingPanel],
-                             backing: .buffered, defer: false)
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.contentView = timer
+        let window = MiniTimerPanel(menu: NSMenu())
+        let timer = window.clock
+        let compact = window.frame
         var session = FocusSession()
         var history = TimerHistory()
         func observe(_ time: Double, _ input: Double) {
@@ -330,6 +328,9 @@ import AppKit
             precondition(readout.text == expected)
             let ring = readout.phase == .resting ? TimerHistory.Ring() : history.ring(at: session.time)
             timer.update(readout, ring: ring)
+            precondition(timer.bounds.size == window.frame.size && window.frame.height == 26)
+            precondition(window.frame.maxX == compact.maxX && window.frame.maxY == compact.maxY)
+            if expected.count == 5 { precondition(window.frame == compact) }
             for dark in [false, true] {
                 AppLanguage.current = dark ? .korean : .english
                 timer.translate()
@@ -373,8 +374,72 @@ import AppKit
         for t in stride(from: 3660.0, through: 4020, by: 60) { observe(t, t) }
         observe(4025, 4025)
         try snapshot("idle", .elapsed, "67:05")
-        for t in stride(from: 4080.0, through: 6000, by: 60) { observe(t, t) }
+        for t in stride(from: 4080.0, through: 5940, by: 60) { observe(t, t) }
+        observe(5999, 5999)
+        try snapshot("99-59", .elapsed, "99:59")
+        observe(6000, 6000)
         try snapshot("long", .elapsed, "100:00")
+        let threeDigits = window.frame
+        precondition(threeDigits.width > compact.width, "Make room for the third minute digit")
+        observe(6180, 6180)
+        observe(6364, 6364)
+        try snapshot("106-04", .elapsed, "106:04")
+        precondition(window.frame == threeDigits)
+        observe(6424, 6364)
+        try snapshot("idle-after-long", .elapsed, "04:00")
+        observe(6425, 6425)
+        try snapshot("resumed-long", .elapsed, "107:05")
+        precondition(window.frame == threeDigits)
+        for t in stride(from: 6480.0, through: 60000, by: 60) { observe(t, t) }
+        try snapshot("1000-00", .desk, "1000:00")
+        precondition(window.frame.width > threeDigits.width)
+        session.beginRest()
+        try snapshot("break-after-long", .current, "05:00")
+    }
+
+    @MainActor private static func checkTimerEdges() {
+        let window = MiniTimerPanel(menu: NSMenu())
+        let timer = window.clock
+        var session = FocusSession()
+        session.advance(to: 0, selected: true, inputAt: 0)
+        var history = TimerHistory()
+        history.record(session, inputAt: 0, blocked: false)
+        // Exercise both edges on each available display, including negative origins.
+        for screen in NSScreen.screens {
+            let area = screen.visibleFrame
+            for left in [true, false] {
+                let x = left ? area.minX : area.maxX - window.frame.width
+                window.moveTo(NSPoint(x: x, y: area.midY))
+                let anchor = window.frame
+                for seconds in [5999, 6000, 6364, 888 * 60 + 58, 59999, 60000, 0] {
+                    let now = Double(seconds)
+                    let reading = TimerReadout(session, at: now)
+                    timer.update(reading, ring: history.ring(at: now))
+                    precondition(area.contains(window.frame) && window.frame.minY == anchor.minY)
+                    precondition(left ? window.frame.minX == anchor.minX : window.frame.maxX == anchor.maxX)
+                    if seconds < 6000 { precondition(window.frame == anchor) }
+                    checkTimerInsets(timer, reading.text)
+                }
+            }
+        }
+    }
+
+    @MainActor private static func checkTimerInsets(_ timer: MiniTimerView, _ text: String) {
+        let bitmap = timer.bitmapImageRepForCachingDisplay(in: timer.bounds)!
+        timer.cacheDisplay(in: timer.bounds, to: bitmap)
+        let scale = CGFloat(bitmap.pixelsWide) / timer.bounds.width
+        // Find the white digits in the centre band, excluding the pill's border.
+        let columns = Int(2 * scale)..<(bitmap.pixelsWide - Int(2 * scale))
+        let rows = Int(7 * scale)..<Int(19 * scale)
+        func hasDigit(_ x: Int) -> Bool {
+            rows.contains { y in bitmap.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!.redComponent > 0.7 }
+        }
+        let first = columns.first(where: hasDigit)!
+        let last = columns.last(where: hasDigit)!
+        // The ring reaches 22.7 pt. Leave three clear points and a full trailing inset.
+        let trailing = CGFloat(bitmap.pixelsWide - 1 - last) / scale
+        precondition(CGFloat(first) / scale >= 26 && (6...13).contains(trailing),
+                     "Unexpected digit spacing at \(text), \(scale)×")
     }
 
     // Generate documentation from the shipping views. Never capture the desktop

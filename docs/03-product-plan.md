@@ -28,6 +28,8 @@ While the mini timer counts a possible idle break, hold any follow-up. Resume pr
 
 The floating timer includes breaks by default. After 50 minutes at the desk, a ten-minute break and seven more minutes at the desk, it reads 67:00. Settings can show 57:00 of cumulative desk time or 07:00 since the break. In every mode a coffee-brown arc marks the ten minutes of rest in the last hour. Shorter gaps stay visible without delaying reminders. Hover for durations. The menu keeps the current stretch and reminder progress ring.
 
+The timer widens as minutes reach three or more digits, keeping the time readable beside the ring. It returns to its compact size for a short reading or a break countdown.
+
 The timer stays independent of work logging. Lock and sleep close the current interval. A screen waking on its own cannot grant fresh work credit.
 
 ## Boundaries

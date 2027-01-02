@@ -46,7 +46,10 @@ final class MiniTimerView: NSView, NSViewToolTipOwner {
     private static let mint = NSColor(srgbRed: 0.35, green: 0.91, blue: 0.76, alpha: 1)
     private static let coffee = NSColor(srgbRed: 0.80, green: 0.49, blue: 0.28, alpha: 1)
     private static let sand = NSColor(srgbRed: 0.83, green: 0.69, blue: 0.55, alpha: 1)
-    private let font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
+    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
+    private static let compactText = "00:00" as NSString
+    private static let compactTextSize = compactText.size(withAttributes: [.font: font])
+    private var text = MiniTimerView.compactText
     private var dragStart: NSPoint?
     private var dragged = false
     var showMenu: (() -> Void)?
@@ -70,7 +73,26 @@ final class MiniTimerView: NSView, NSViewToolTipOwner {
         guard value != readout || ring != historyRing else { return }
         readout = value
         historyRing = ring
+        // The digits are monospaced. Only a change in length needs a new measurement.
+        let previousLength = text.length
+        text = value.text as NSString
+        if text.length != previousLength { fitText() }
         needsDisplay = true
+    }
+
+    private func fitText() {
+        let extra = text.size(withAttributes: [.font: Self.font]).width - Self.compactTextSize.width
+        let width = Self.size.width + max(0, ceil(extra))
+        if let panel = window as? MiniTimerPanel {
+            let oldX = panel.frame.minX
+            panel.resizeClock(to: width)
+            // Keep the same grab point if the minute rolls over mid-drag.
+            dragStart?.x += oldX - panel.frame.minX
+        } else {
+            setFrameSize(NSSize(width: width, height: Self.size.height))
+        }
+        removeAllToolTips()
+        addToolTip(bounds, owner: self, userData: nil)
     }
 
     // Only format a breakdown when AppKit requests one. Re-registering a
@@ -163,12 +185,10 @@ final class MiniTimerView: NSView, NSViewToolTipOwner {
             ink.setStroke()
         }
         hands.stroke()
-        let text = value.text as NSString
-        let digits = text.length <= 5 ? font
-            : NSFont.monospacedDigitSystemFont(ofSize: 66 / CGFloat(text.length), weight: .semibold)
-        let style: [NSAttributedString.Key: Any] = [.font: digits, .foregroundColor: ink]
-        let size = text.size(withAttributes: style)
-        text.draw(at: NSPoint(x: 45 - size.width / 2, y: 13 - size.height / 2), withAttributes: style)
+        // Preserve the compact reading's left edge and baseline at every width.
+        let size = Self.compactTextSize
+        text.draw(at: NSPoint(x: 45 - size.width / 2, y: bounds.midY - size.height / 2),
+                  withAttributes: [.font: Self.font, .foregroundColor: ink])
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -196,7 +216,7 @@ final class MiniTimerView: NSView, NSViewToolTipOwner {
 
 final class MiniTimerPanel: NSPanel {
     let clock = MiniTimerView()
-    private var moved = false
+    private var movedEdge: NSRectEdge?
 
     init(menu: NSMenu) {
         super.init(contentRect: clock.bounds, styleMask: [.borderless, .nonactivatingPanel],
@@ -222,12 +242,23 @@ final class MiniTimerPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 
     func reposition(reset: Bool = false) {
-        if reset { moved = false }
-        if moved, NSScreen.screens.contains(where: { $0.visibleFrame.contains(frame) }) { return }
+        if reset { movedEdge = nil }
+        if movedEdge != nil, NSScreen.screens.contains(where: { $0.visibleFrame.contains(frame) }) { return }
         guard let screen = NSScreen.screens.first else { return }
         let top = min(screen.visibleFrame.maxY, screen.frame.maxY - screen.safeAreaInsets.top)
         setFrameTopLeftPoint(NSPoint(x: screen.visibleFrame.maxX - frame.width - 12, y: top - 8))
-        moved = false
+        movedEdge = nil
+    }
+
+    fileprivate func resizeClock(to width: CGFloat) {
+        var next = frame
+        // Keep the default right margin or the edge chosen on the last drag.
+        if movedEdge != .minX { next.origin.x = next.maxX - width }
+        next.size.width = width
+        if let area = screen?.visibleFrame {
+            next.origin.x = min(max(next.minX, area.minX), area.maxX - width)
+        }
+        setFrame(next, display: false)
     }
 
     func moveTo(_ point: NSPoint) {
@@ -237,6 +268,6 @@ final class MiniTimerPanel: NSPanel {
         let top = min(area.maxY, screen.frame.maxY - screen.safeAreaInsets.top)
         setFrameOrigin(NSPoint(x: min(max(point.x, area.minX), area.maxX - frame.width).rounded(),
                                y: min(max(point.y, area.minY), top - frame.height).rounded()))
-        moved = true
+        movedEdge = frame.midX < area.midX ? .minX : .maxX
     }
 }
