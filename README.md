@@ -39,6 +39,8 @@ The downloadable app is ad-hoc signed and has no Apple notarization. If macOS bl
 3. Click the small timer or menu bar icon and open **Settings…** to change the language, [mini timer display](docs/guide.md#read-the-mini-timer) or work apps. Click **Save** to apply changes without restarting.
 4. Use **Current Task → New Task…** to group work across apps. Task names are optional.
 
+Both timer rings show the current stretch, even when the digits include earlier breaks. With the default goal, the ring fills with mint at 45:00. At 46:00, red starts to cover it clockwise from the top. The ring stays red from 90:00 until the next break or reset.
+
 | Action | What happens |
 | --- | --- |
 | **10 More Minutes** | The next reminder comes ten minutes after the click. Follow-ups get more direct and use different wording if you close or miss a banner. |
