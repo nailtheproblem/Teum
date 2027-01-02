@@ -75,12 +75,15 @@ Teum needs to observe both the lock and the unlock while running. It leaves earl
 
 Open **Work Report…** from either menu. Click the date to open the calendar. A dot marks each day with recorded activity. Use the arrows beside the month to browse months, then click a date. The arrows beside the report date or ⌘[ and ⌘] move by one day. Choose **Today** to return to the current day.
 
-Drag an edge or corner to resize the window. Closing it saves the size. The report is a snapshot. Refresh with ⌘R or the circular arrow in the upper-right corner. Refreshing keeps the date and hour selected.
+Drag an edge or corner to resize the window. Closing it saves the size. The report is a snapshot. Refresh with ⌘R or the circular arrow in the upper-right corner. Refreshing keeps the date and time range selected.
 
 - **Activity timeline** shows the full day on the upper strip. The lower strip expands the first through last hours with recorded activity. Green marks work, orange marks breaks and grey marks untracked time. Hatching marks incomplete timing details. Hover over a segment for its times and duration.
-- Click or drag on the upper strip to expand a single hour across the lower strip. Use the arrow keys, the arrows beside **Activity timeline** or a horizontal two-finger scroll to move by hour. From the full day, the right arrow starts at the first recorded hour and the left starts at the last. Click the selected hour again or press Esc to return to the full day.
+- Click an hour to expand it. For a custom range, drag left or right across either strip. The start, end and duration appear as you drag. Release to zoom in, then drag on the lower strip to refine the range to the minute. The three figures above the timeline always cover the full day.
+- Use the arrow keys, the arrows beside **Activity timeline** or a horizontal two-finger scroll to move the selection by one hour. From the full day, the right arrow starts at the first recorded hour and the left starts at the last. Esc cancels a drag. After release, press Esc or click the time range beside the tabs to clear the filter.
 - **Apps** and **Tasks** rank each entry by its share of work time, excluding breaks. In the main menu, **Current Task → New Task…** starts a named task. Pick **Unassigned** to stop attributing time to it.
-- **Sessions** lists individual work and break intervals. Click a segment of the lower strip to reveal its row. A screen lock has a separate **Screen lock break** label. When filtering an hour, overlapping intervals retain their complete start and end times. A work interval can span app switches, so its credited time can be shorter than its wall-clock duration.
+- **Sessions** lists individual work and break intervals. Click a segment of the lower strip to reveal its row. A screen lock has a separate **Screen lock break** label. A custom range shows the portion of a timed session within the selection. Hover over a clipped row to see its full interval. The single clock-hour view and sessions containing gaps keep their complete times.
+
+Whole hours use the saved totals. At the edges of a selection, Teum uses the recorded intervals for work, breaks and tasks. It marks estimates with **≈** when some timestamps are missing or an interval includes gaps. App totals are stored by hour. When a selection covers only part of the work in an hour with multiple apps, Teum estimates each app’s share using that hour’s proportions.
 
 Each day keeps its own totals and the 192 most recent intervals. Older data without reliable timestamps contributes to daily totals only. At local midnight a new day starts with no current task. The desk timer continues across midnight. A session that crosses midnight is split between the two reports.
 

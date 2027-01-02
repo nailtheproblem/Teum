@@ -56,12 +56,21 @@ import AppKit
             tabs.selectedSegment = index
             precondition(tabs.sendAction(tabs.action, to: tabs.target))
         }
-        func press(_ view: NSView, x: CGFloat, y: CGFloat) {
+        func pointer(_ type: NSEvent.EventType, _ view: NSView, x: CGFloat, y: CGFloat) {
             let pos = view.convert(.init(x: x, y: y), to: nil)
-            let click = NSEvent.mouseEvent(with: .leftMouseDown, location: pos, modifierFlags: [],
+            let event = NSEvent.mouseEvent(with: type, location: pos, modifierFlags: [],
                                            timestamp: 0, windowNumber: report.windowNumber,
                                            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-            view.mouseDown(with: click)
+            switch type {
+            case .leftMouseDown: view.mouseDown(with: event)
+            case .leftMouseDragged: view.mouseDragged(with: event)
+            case .leftMouseUp: view.mouseUp(with: event)
+            default: fatalError("Unexpected test event")
+            }
+        }
+        func press(_ view: NSView, x: CGFloat, y: CGFloat) {
+            pointer(.leftMouseDown, view, x: x, y: y)
+            pointer(.leftMouseUp, view, x: x, y: y)
         }
         func labels() -> [String] { find(NSTextField.self).map(\.stringValue) }
         try snapshot("empty",date)
@@ -74,10 +83,10 @@ import AppKit
         precondition(data.hours.count == 24 && data.missing == 0)
         precondition(data.hours[8].work == 53 * 60 && data.hours[8].rest == 7 * 60)
         precondition(data.hours[9].work == 45 * 60 && data.hours[9].rest == 5 * 60)
-        let named = data.breakdown(hour: nil, byTask: true)
+        let named = data.breakdown(data.all, byTask: true)
         precondition(named.map(\.name) == ["Interface design", "Unassigned"] && named.map(\.seconds) == [4440, 1440])
-        precondition(data.breakdown(hour: 9, byTask: false).first?.name == "Google Chrome")
-        precondition(data.breakdown(hour: 7, byTask: false).isEmpty)
+        precondition(data.breakdown(data.hours[9], byTask: false).first?.name == "Google Chrome")
+        precondition(data.breakdown(data.hours[7], byTask: false).isEmpty)
         date = date.addingTimeInterval(19 * 60)
         span(44, .work, "Timer development")
         span(8, .manual)
@@ -126,39 +135,107 @@ import AppKit
         precondition(report.styleMask.contains(.resizable))
         precondition(!action("Next day").isEnabled)
         arrow(124)
-        precondition(originalChart.selection == 8 && report.firstResponder === originalChart)
+        precondition(originalChart.selectedHour == 8 && report.firstResponder === originalChart)
         action("Next hour").performClick(nil)
-        precondition(originalChart.selection == 9 && labels().contains("Google Chrome"))
+        precondition(originalChart.selectedHour == 9 && labels().contains("Google Chrome"))
         action("Previous hour").performClick(nil)
-        precondition(originalChart.selection == 8)
+        precondition(originalChart.selectedHour == 8)
         arrow(123)
-        precondition(originalChart.selection == 7)
+        precondition(originalChart.selectedHour == 7)
         let dragStart = originalChart.overview.width / 24 * 8.5
-        press(originalChart, x: dragStart, y: originalChart.overview.midY)
-        let dragEnd = originalChart.convert(.init(x: dragStart + originalChart.overview.width / 24,
-                                                  y: originalChart.overview.midY), to: nil)
-        let drag = NSEvent.mouseEvent(with: .leftMouseDragged, location: dragEnd, modifierFlags: [],
-                                      timestamp: 0, windowNumber: report.windowNumber,
-                                      context: nil, eventNumber: 2, clickCount: 1, pressure: 1)!
-        originalChart.mouseDragged(with: drag)
-        precondition(originalChart.selection == 9)
-        originalChart.mouseUp(with: drag)
+        let dragEnd = originalChart.overview.width / 24 * 9.5
+        let dragY = originalChart.overview.midY
+        let expected = DateInterval(start: morning.addingTimeInterval(1800), duration: 3600)
+        pointer(.leftMouseDown, originalChart, x: dragStart, y: dragY)
+        pointer(.leftMouseDragged, originalChart, x: dragEnd, y: dragY)
+        precondition(originalChart.preview == expected && originalChart.selectedHour == 7)
+        precondition(originalChart.detailRange == data.interval(7), "Preview keeps the existing scale")
+        try save("range-preview")
+        pointer(.leftMouseUp, originalChart, x: dragEnd, y: dragY)
+        precondition(originalChart.preview == nil && originalChart.selection == expected)
+        precondition(originalChart.detailRange == expected && originalChart.selectedHour == nil)
+        precondition(originalChart.summary.totals.rest == 12 * 60)
+        precondition(action("Show all hours").title == "08:30 – 09:30")
+        precondition(labels().contains { $0.contains("estimated") } && labels().contains { $0.hasPrefix("≈") })
+        try save("range-selected")
+        arrow(124)
+        precondition(originalChart.selection == DateInterval(start: expected.end, duration: 3600))
+        arrow(123)
+        precondition(originalChart.selection == expected)
+        tab(1)
+        precondition(labels().contains("44m") && labels().contains("4m") && !labels().contains { $0.hasPrefix("≈") })
+        tab(2)
+        let detailY = originalChart.detail.midY
+        let unit = originalChart.detail.width / 60
+        let originalRows = find(NSScrollView.self).first!.documentView!
+        let beforeDrag = find(NSScrollView.self).first!.contentView.bounds.origin
+        let narrow = DateInterval(start: morning.addingTimeInterval(40 * 60), duration: 15 * 60)
+        func startReverseDrag() {
+            pointer(.leftMouseDown, originalChart, x: unit * 25, y: detailY)
+            pointer(.leftMouseDragged, originalChart, x: unit * 10, y: detailY)
+            precondition(originalChart.preview == narrow && originalChart.detailRange == expected)
+            precondition(find(NSScrollView.self).first?.documentView === originalRows)
+            precondition(find(NSScrollView.self).first?.contentView.bounds.origin == beforeDrag,
+                         "A drag starting on a session must not inspect or scroll it")
+        }
+        startReverseDrag()
+        try save("range-detail-preview")
+        report.cancelOperation(nil)
+        pointer(.leftMouseUp, originalChart, x: unit * 10, y: detailY)
+        precondition(originalChart.selection == expected && originalChart.preview == nil)
+        startReverseDrag()
+        report.windowDidResignKey(.init(name: NSWindow.didResignKeyNotification))
+        pointer(.leftMouseUp, originalChart, x: unit * 10, y: detailY)
+        precondition(originalChart.selection == expected && originalChart.preview == nil)
+        startReverseDrag()
+        pointer(.leftMouseUp, originalChart, x: unit * 10, y: detailY)
+        precondition(originalChart.detailRange == narrow && originalChart.summary.totals.rest == 420)
+        precondition(originalChart.accessibilityValueDescription()?.contains("08:40 – 08:55") == true)
+        precondition(find(NSScrollView.self).first?.documentView?.bounds.height == 150,
+                     "Only the three overlapping sessions remain")
+        precondition(labels().contains("08:40 – 08:42") && labels().contains("08:49 – 08:55"))
+        let clipped = find(NSTextField.self).first { $0.stringValue == "08:40 – 08:42" }
+        precondition(clipped?.toolTip?.contains("08:00 – 08:42") == true && clipped?.accessibilityHelp()?.contains("42m") == true)
+        try save("range-sessions")
+        // Narrow the selection again to precisely the seven-minute break.
+        pointer(.leftMouseDown, originalChart, x: unit * 8, y: detailY)
+        pointer(.leftMouseDragged, originalChart, x: unit * 36, y: detailY)
+        pointer(.leftMouseUp, originalChart, x: unit * 36, y: detailY)
+        precondition(originalChart.summary.totals.work == 0 && originalChart.summary.totals.rest == 420)
+        tab(0)
+        precondition(labels().contains("Break time  ·  7m") && !labels().contains("Zen"))
+        try save("range-only-break")
+        action("Show all hours").performClick(nil)
+        precondition(originalChart.selection == nil && labels().contains("Zen"))
+        // Horizontal movement under the threshold must remain a click.
+        pointer(.leftMouseDown, originalChart, x: dragEnd, y: dragY)
+        pointer(.leftMouseDragged, originalChart, x: dragEnd - 1, y: dragY)
+        pointer(.leftMouseUp, originalChart, x: dragEnd - 1, y: dragY)
+        precondition(originalChart.selectedHour == 9)
+        // A drag can leave the strip vertically or end outside the day.
+        pointer(.leftMouseDown, originalChart, x: dragEnd, y: dragY)
+        pointer(.leftMouseDragged, originalChart, x: originalChart.bounds.width + 50, y: detailY)
+        pointer(.leftMouseUp, originalChart, x: originalChart.bounds.width + 50, y: detailY)
+        precondition(originalChart.selection?.end == data.dayRange.end)
+        precondition(action("Show all hours").title == "09:30 – 24:00")
+        press(originalChart, x: dragEnd, y: dragY)
+        precondition(originalChart.selectedHour == 9)
         func wheel(_ value: Int32) {
             let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
                              wheel1: 0, wheel2: value, wheel3: 0)!
             originalChart.scrollWheel(with: NSEvent(cgEvent: cg)!)
         }
         wheel(26)
-        precondition(originalChart.selection == 8)
+        precondition(originalChart.selectedHour == 8)
         wheel(-26)
-        precondition(originalChart.selection == 9)
+        precondition(originalChart.selectedHour == 9)
         let originalSize = report.contentView!.bounds.size
         tab(2)
         for (size, name) in [(NSSize(width: 560, height: 520), "compact"), (NSSize(width: 960, height: 850), "wide")] {
             report.setContentSize(size)
             try save(name)
             precondition(report.contentView!.bounds.size == size)
-            precondition(originalChart === find(ActivityChart.self).first && originalChart.selection == 9)
+            precondition(originalChart === find(ActivityChart.self).first && originalChart.selectedHour == 9)
             precondition(originalChart.bounds.width == size.width - 68)
             precondition(find(NSSegmentedControl.self).first?.selectedSegment == 2)
             let scroll = find(NSScrollView.self).first!
@@ -166,7 +243,7 @@ import AppKit
             precondition(originalChart.detail.width == size.width - 68)
             precondition(originalChart.detailRange == data.interval(9))
             press(originalChart, x: originalChart.detail.midX, y: originalChart.detail.midY)
-            precondition(originalChart.selection == 9)
+            precondition(originalChart.selectedHour == 9)
             precondition(action("Next hour").isEnabled)
         }
         report.setContentSize(originalSize)
@@ -184,7 +261,7 @@ import AppKit
         precondition(action("Next day").isEnabled)
         arrow(124)
         report.display(day, asOf: date)
-        precondition(find(ActivityChart.self).first?.selection == 8 && report.selectedDate == yesterday)
+        precondition(find(ActivityChart.self).first?.selectedHour == 8 && report.selectedDate == yesterday)
         try save("past")
         report.setContentSize(report.contentMinSize)
         try save("past-compact")
@@ -228,18 +305,18 @@ import AppKit
         let chart = find(ActivityChart.self).first!
         let x = chart.overview.width / 24 * 8.5
         press(chart, x: x, y: chart.overview.midY)
-        precondition(chart.selection == 8 && labels().contains("42m") && !labels().contains("Google Chrome"))
+        precondition(chart.selectedHour == 8 && labels().contains("42m") && !labels().contains("Google Chrome"))
         try save("selected")
         press(chart, x: x, y: chart.overview.midY)
         precondition(chart.selection == nil && labels().contains("Google Chrome"))
-        precondition(chart.accessibilityPerformIncrement() && chart.selection == 8)
-        precondition(chart.accessibilityPerformDecrement() && chart.selection == 7)
+        precondition(chart.accessibilityPerformIncrement() && chart.selectedHour == 8)
+        precondition(chart.accessibilityPerformDecrement() && chart.selectedHour == 7)
         precondition(labels().contains("No work recorded for this hour."))
-        precondition(chart.accessibilityPerformIncrement() && chart.selection == 8)
+        precondition(chart.accessibilityPerformIncrement() && chart.selectedHour == 8)
         tab(1)
         precondition(labels().contains("Interface design") && labels().contains("100%"))
         try snapshot("selected-task", date)
-        precondition(find(ActivityChart.self).first?.selection == 8)
+        precondition(find(ActivityChart.self).first?.selectedHour == 8)
         report.cancelOperation(nil)
         precondition(find(ActivityChart.self).first?.selection == nil && labels().contains("Unassigned"))
         try save("tasks")
@@ -290,7 +367,7 @@ import AppKit
         precondition(timeline.detailRange.duration == 3600 && timeline.detailRange.start == origin)
         let middle = CGFloat(26.5 / 60) * timeline.detail.width
         press(timeline, x: middle, y: timeline.detail.midY)
-        precondition(timeline.selection == 14)
+        precondition(timeline.selectedHour == 14)
         let rect = timeline.rect(for: DateInterval(start: locked.start, end: locked.end),
                                  in: timeline.detailRange, track: timeline.detail)!
         precondition(abs(rect.minX - timeline.detail.width * 25 / 60) < 0.001)
@@ -340,11 +417,49 @@ import AppKit
         try snapshot("timeline-overview-ko", date)
         let overview = find(ActivityChart.self).first!
         press(overview, x: overview.overview.width * 14.5 / 24, y: overview.overview.midY)
-        precondition(overview.selection == 14 && labels().contains("화면 잠금 휴식"))
+        precondition(overview.selectedHour == 14 && labels().contains("화면 잠금 휴식"))
         try save("timeline-detail-ko")
         try snapshot("timeline-detail-dark-ko", date, dark: true)
-        report.cancelOperation(nil)
+        let korean = find(ActivityChart.self).first!
+        let width = korean.detail.width
+        pointer(.leftMouseDown, korean, x: width * 35 / 60, y: korean.detail.midY)
+        pointer(.leftMouseDragged, korean, x: width * 20 / 60, y: korean.detail.midY)
+        pointer(.leftMouseUp, korean, x: width * 20 / 60, y: korean.detail.midY)
+        let lockRange = DateInterval(start: origin.addingTimeInterval(20 * 60), duration: 15 * 60)
+        precondition(korean.selection == lockRange && korean.summary.totals.work == 720)
+        precondition(korean.accessibilityValueDescription()?.contains("휴식 3분") == true)
+        precondition(action("전체 시간 보기").title == "14:20 – 14:35")
+        precondition(labels().contains("14:20 – 14:25") && labels().contains("14:28 – 14:35"))
+        precondition(labels().contains("5분") && labels().contains("7분"))
+        try save("range-ko-dark")
+        report.appearance = NSAppearance(named: .aqua)
+        try save("range-ko-light")
+        action("오래된 순으로 보기").performClick(nil)
+        precondition(find(ActivityChart.self).first?.selection == lockRange)
+        report.setContentSize(report.contentMinSize)
+        try save("range-ko-compact")
+        precondition(find(ActivityChart.self).first?.selection == lockRange)
+        report.setContentSize(originalSize)
+        report.display(day, asOf: date)
+        precondition(find(ActivityChart.self).first?.selection == lockRange, "Refresh retains a custom range")
         AppLanguage.current = .english
+        report.translate()
+        let translated = find(ActivityChart.self).first!
+        precondition(translated.selection == lockRange && action("Show all hours").title == "14:20 – 14:35")
+        pointer(.leftMouseDown, translated, x: 4, y: translated.detail.midY)
+        pointer(.leftMouseDragged, translated, x: 200, y: translated.detail.midY)
+        report.setContentSize(.init(width: 760, height: 660))
+        pointer(.leftMouseUp, translated, x: 200, y: translated.detail.midY)
+        precondition(translated.preview == nil && translated.selection == lockRange, "Resizing cancels the gesture")
+        report.setContentSize(originalSize)
+        report.cancelOperation(nil)
+        precondition(translated.selection == nil)
+        pointer(.leftMouseDown, translated, x: width * 60 / 180, y: translated.detail.midY)
+        pointer(.leftMouseUp, translated, x: width * 112 / 180, y: translated.detail.midY)
+        precondition(labels().contains("No sessions recorded in this range."))
+        report.selectDate(yesterday)
+        precondition(find(ActivityChart.self).first?.selection == nil, "Changing dates clears a custom range")
+        report.goToday()
 
         // An unselected app can keep desk time running across an entire
         // hour with zero credited work, even within a single saved session.
@@ -359,8 +474,8 @@ import AppKit
         day = ledger.today
         let mixed = ActivityDay(day)
         precondition(day.spans.count == 1 && day.spans[0].includesGaps)
-        precondition(mixed.spans(in: 8) == day.spans && mixed.spans(in: 10) == day.spans)
-        precondition(mixed.spans(in: 9).isEmpty && mixed.span(at: morning.addingTimeInterval(5400)) == nil)
+        precondition(mixed.spans(in: mixed.interval(8)) == day.spans && mixed.spans(in: mixed.interval(10)) == day.spans)
+        precondition(mixed.spans(in: mixed.interval(9)).isEmpty && mixed.span(at: morning.addingTimeInterval(5400)) == nil)
         try snapshot("timeline-mixed", morning.addingTimeInterval(170 * 60))
         let partial = find(ActivityChart.self).first!
         partial.choose(9)
@@ -382,7 +497,7 @@ import AppKit
         find(NSButton.self).first { $0.toolTip == localized("Refresh (⌘R)", "새로고침 (⌘R)") }!.performClick(nil)
         precondition(refreshed)
         report.close()
-        print("WorkReport: timelines, lock break pixels, hour zoom, keys, drag and scroll, resize, calendar, archives and refresh")
+        print("WorkReport: timelines, range filters, drag previews, cancellation, lock breaks, hour zoom, navigation, resize, archives and refresh")
     }
 
     @MainActor private static func checkReminderLayouts() throws {

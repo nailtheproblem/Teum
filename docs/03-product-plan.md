@@ -34,7 +34,7 @@ The timer stays independent of work logging. Locking the screen during work for 
 
 ## Work report
 
-Follow work and breaks from left to right at the times they occurred. Select an hour to inspect short breaks and the corresponding apps, tasks and sessions. Screen lock breaks appear in the session list with their start, end and duration. Untracked time keeps its place on the timeline.
+Follow work and breaks from left to right at the times they occurred. Click an hour or drag across either strip to focus on a time range. Drag again in the enlarged view to narrow it down. Inspect work, breaks, apps, tasks and sessions for the selection. Keep the day totals visible and distinguish estimates from directly recorded time. Screen lock breaks appear in the session list with their start, end and duration. Untracked time keeps its place on the timeline.
 
 ## Boundaries
 

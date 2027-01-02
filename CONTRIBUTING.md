@@ -24,7 +24,7 @@ Run `make check` before opening a pull request. For changes to the UI, also run 
 - [FocusSession](Sources/FocusSession.swift) owns the monotonic movement clock. Leaving a work app must not postpone a movement reminder.
 - [WorkLedger](Sources/WorkLedger.swift) tracks day and hour totals. A confirmed idle break rolls back provisional reading time. Use synthetic dates to test midnight and hour boundaries. Exercise [WorkHistory](Sources/WorkHistory.swift) with temporary directories. Only the shipping entry point uses the local report folder.
 - [TeumApp](Sources/TeumApp.swift) integrates workspace events and schedules the next timer tick. Avoid new background loops.
-- [ActivityChart](Sources/ActivityChart.swift) and [WorkReport](Sources/WorkReport.swift) render snapshots on demand.
+- [ActivityDay](Sources/ActivityDay.swift) calculates the time range and its breakdown from a snapshot. Check boundary hours and partial records in [ActivityDayTests](Tests/ActivityDayTests.swift). [ActivityChart](Sources/ActivityChart.swift) and [WorkReport](Sources/WorkReport.swift) render the snapshot on demand.
 - [FocusAdvice](Sources/FocusAdvice.swift) consumes short-lived IDs and timestamps. Do not collect notification contents, screenshots, keystrokes or browser history.
 
 Describe the behavior change, list the tests run and include a minimal reproduction for bug fixes. Contributions are submitted under the project's [MIT license with the Commons Clause sales restriction](LICENSE).

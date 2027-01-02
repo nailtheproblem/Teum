@@ -9,7 +9,7 @@ MIN_OS := $(shell /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' $(I
 ARCH := $(shell uname -m)
 SOURCES := $(sort $(wildcard Sources/*.swift))
 LIBRARY := $(filter-out Sources/main.swift,$(SOURCES))
-CORE := Sources/AppLanguage.swift Sources/DurationText.swift Sources/FocusSession.swift Sources/TimerHistory.swift Sources/ReminderPrompt.swift Sources/Interruptions.swift Sources/FocusAdvice.swift Sources/WorkLedger.swift Sources/WorkHistory.swift
+CORE := Sources/AppLanguage.swift Sources/DurationText.swift Sources/FocusSession.swift Sources/TimerHistory.swift Sources/ReminderPrompt.swift Sources/Interruptions.swift Sources/FocusAdvice.swift Sources/WorkLedger.swift Sources/WorkHistory.swift Sources/ActivityDay.swift
 SWIFT := xcrun swiftc -swift-version 5 -warnings-as-errors -file-prefix-map "$(CURDIR)"=.
 NATIVE := $(SWIFT) -target $(ARCH)-apple-macosx$(MIN_OS)
 WIDGET := .build/widget-check/TeumWidget.appex
@@ -55,7 +55,7 @@ check: test check-load build check-widget
 
 test:
 	mkdir -p .build
-	$(NATIVE) $(CORE) Tests/FocusSessionTests.swift Tests/ClockBoundaryTests.swift -o .build/test-session
+	$(NATIVE) $(CORE) Tests/FocusSessionTests.swift Tests/ClockBoundaryTests.swift Tests/ActivityDayTests.swift -o .build/test-session
 	.build/test-session
 
 check-load:

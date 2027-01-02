@@ -57,9 +57,9 @@ The downloadable app is ad-hoc signed and has no Apple notarization. If macOS bl
 
 Open **Work Report…** and click the date to pick a day. Dots mark days with recorded activity. The arrows beside the date move one day at a time. **Today** brings you back.
 
-The **Activity timeline** shows the whole day above a closer view of the hours you worked. Select an hour to see all 60 minutes across the window. In **Sessions**, click a coloured segment in the lower strip to find its start, end and duration.
+The **Activity timeline** shows the whole day above a closer view of the hours you worked. Click an hour or drag across either strip to select a range. Drag again in the lower strip to narrow it down to the minute. **Apps**, **Tasks** and **Sessions** follow the selection. The **≈** symbol marks estimates where the saved data lacks detail.
 
-Drag across the top strip, use the arrow keys or scroll sideways to move between hours. Press Esc to show the whole day and ⌘R to refresh. The report remembers its size when you close it. The screenshots use sample data.
+Use the arrow keys or scroll sideways to move the range by an hour. Press Esc to cancel a drag or clear the selection. Press ⌘R to refresh. The report remembers its size when you close it. The screenshots use sample data.
 
 ## Privacy and limitations
 

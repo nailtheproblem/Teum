@@ -1,138 +1,26 @@
 import AppKit
 
-/// A single snapshot, shared by the timeline and the selected breakdown.
-/// Hour indices are offsets from local midnight, not hard-coded hour labels.
-struct ActivityDay {
-    let start: Date
-    let hours: [WorkLedger.Hour]
-    let all: WorkLedger.Hour
-    let missing: TimeInterval
-    let dayRange: DateInterval
-    let activeRange: DateInterval
-    struct Segment {
-        let span: WorkLedger.Span
-        let interval: DateInterval
-    }
-    let segments: [Segment]
-    let partialHours: [Int]
-    let occupied: [Int]
-
-    init(_ day: WorkLedger.Day, calendar: Calendar = .current) {
-        start = day.start
-        let end = calendar.date(byAdding: .day, value: 1, to: day.start)!
-        dayRange = DateInterval(start: day.start, end: end)
-        let count = Int(ceil(end.timeIntervalSince(day.start) / 3600))
-        let buckets = day.hours
-        hours = (0..<count).map { buckets[$0] ?? WorkLedger.Hour() }
-        all = WorkLedger.Hour(apps: day.apps, tasks: day.tasks, rest: hours.reduce(0) { $0 + $1.rest })
-        missing = max(0, day.total - hours.reduce(0) { $0 + $1.work })
-        occupied = hours.indices.filter { (buckets[$0]?.work ?? 0) + (buckets[$0]?.rest ?? 0) > 0 }
-        if let first = occupied.first, let last = occupied.last {
-            activeRange = DateInterval(start: day.start.addingTimeInterval(Double(first) * 3600),
-                                       end: min(end, day.start.addingTimeInterval(Double(last + 1) * 3600)))
-        } else {
-            activeRange = dayRange
-        }
-        // A day keeps more hourly totals than detailed intervals. Mark hours
-        // with missing detail rather than assigning those totals a start time.
-        var covered = Array(repeating: 0.0, count: count)
-        var visible: [Segment] = []
-        visible.reserveCapacity(day.spans.count)
-        for span in day.spans where span.end > span.start {
-            var position = max(0, span.start.timeIntervalSince(day.start))
-            let limit = min(dayRange.duration, span.end.timeIntervalSince(day.start))
-            // App switches can share a session. Use known hour totals to leave
-            // whole uncredited hours blank, keeping the original row for clicks.
-            let split = span.includesGaps && missing < 0.5
-            if !split {
-                visible.append(Segment(span: span, interval: DateInterval(start: span.start, end: span.end)))
-            }
-            while position < limit {
-                let i = Int(position / 3600)
-                let next = min(limit, Double(i + 1) * 3600)
-                if split, let bucket = buckets[i], bucket.work > 0 {
-                    let part = DateInterval(start: day.start.addingTimeInterval(position), duration: next - position)
-                    visible.append(Segment(span: span, interval: part))
-                }
-                covered[i] += next - position
-                position = next
-            }
-        }
-        segments = visible
-        partialHours = occupied.filter { i in
-            guard let bucket = buckets[i] else { return false }
-            return bucket.work + bucket.rest > covered[i] + 1
-        }
-    }
-
-    func interval(_ index: Int) -> DateInterval {
-        let hour = start.addingTimeInterval(Double(index) * 3600)
-        return DateInterval(start: hour, end: min(dayRange.end, hour.addingTimeInterval(3600)))
-    }
-
-    func timeLabel(_ date: Date) -> String { date >= dayRange.end ? "24:00" : clock(date) }
-
-    func range(_ index: Int) -> String {
-        let slice = interval(index)
-        return clock(slice.start) + " – " + timeLabel(slice.end)
-    }
-
-    func hour(at time: Date) -> Int {
-        min(hours.count - 1, max(0, Int(time.timeIntervalSince(start) / 3600)))
-    }
-
-    func span(at time: Date) -> WorkLedger.Span? {
-        segments.last { $0.interval.start <= time && time < $0.interval.end }?.span
-    }
-
-    func spans(in hour: Int) -> [WorkLedger.Span] {
-        let slice = interval(hour)
-        return segments.compactMap {
-            $0.interval.start < slice.end && $0.interval.end > slice.start ? $0.span : nil
-        }
-    }
-
-    func breakdown(hour: Int?, byTask: Bool) -> [Entry] {
-        let totals = hour.map { hours[$0] } ?? all
-        let total = totals.work
-        guard total > 0 else { return [] }
-        var rows = (byTask ? totals.tasks : totals.apps).compactMap { key, seconds in
-            seconds > 0 ? Entry(name: key, seconds: seconds, fraction: seconds / total, unknown: false) : nil
-        }
-        let other = byTask ? totals.unassigned : totals.unattributed
-        if other > 0.0001 {
-            rows.append(Entry(name: byTask ? localized("Unassigned", "미지정") : localized("Earlier work without app details", "앱 정보가 없는 이전 업무"),
-                              seconds: other, fraction: other / total, unknown: true))
-        }
-        return rows.sorted {
-            if $0.seconds != $1.seconds { return $0.seconds > $1.seconds }
-            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
-        }
-    }
-
-    struct Entry {
-        let name: String
-        let seconds: TimeInterval
-        let fraction: Double
-        let unknown: Bool
-        var percentage: String {
-            if fraction < 0.005 { return "<1%" }
-            if fraction > 0.995 && fraction < 0.999999 { return ">99%" }
-            return "\(Int((fraction * 100).rounded()))%"
-        }
-    }
-}
-
 /// Both scales share the same dates and hit testing. No per-span views or timers.
 final class ActivityChart: NSView, NSViewToolTipOwner {
     private let data: ActivityDay
     var dayStart: Date { data.start }
     private var hovered: Int? { didSet { if hovered != oldValue { needsDisplay = true } } }
     private var tracking: NSTrackingArea?
-    private var drag: (range: DateInterval, slot: Int)?
+    private struct Drag {
+        let scale: DateInterval
+        let x: CGFloat
+        let width: CGFloat
+        let onDetail: Bool
+        let instant: Date
+    }
+    private var drag: Drag?
+    private(set) var preview: DateInterval? {
+        didSet { if preview != oldValue { needsDisplay = true } }
+    }
     private var scrollOffset: CGFloat = 0
-    private(set) var selection: Int?
-    var onSelect: ((Int?) -> Void)?
+    private(set) var selection: DateInterval?
+    private(set) var summary: ActivityDay.Summary
+    var onSelect: (() -> Void)?
     var onInspect: ((WorkLedger.Span) -> Void)?
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { hasTiming }
@@ -141,7 +29,12 @@ final class ActivityChart: NSView, NSViewToolTipOwner {
     private var hasTiming: Bool { !data.occupied.isEmpty || !data.segments.isEmpty }
     private var untimed: String { localized("No timestamps for this day", "이날은 기록된 시각 정보가 없습니다.") }
     private var pitch: CGFloat { bounds.width / CGFloat(data.hours.count) }
-    var detailRange: DateInterval { selection.map(data.interval) ?? data.activeRange }
+    var detailRange: DateInterval { selection ?? data.activeRange }
+    var selectedHour: Int? {
+        guard let selection else { return nil }
+        let hour = data.hour(at: selection.start)
+        return selection == data.interval(hour) ? hour : nil
+    }
     var overview: NSRect {
         .init(x: 0, y: bounds.height > 145 ? 56 : 47, width: bounds.width, height: 12)
     }
@@ -170,14 +63,17 @@ final class ActivityChart: NSView, NSViewToolTipOwner {
         return NSRect(x: x, y: track.minY, width: track.width * part.duration / range.duration, height: track.height)
     }
 
-    init(frame: NSRect, data: ActivityDay, selected: Int?) {
+    init(frame: NSRect, data: ActivityDay, selected: DateInterval?) {
         self.data = data
-        selection = selected.flatMap { data.hours.indices.contains($0) ? $0 : nil }
+        let range = selected.flatMap { data.dayRange.intersection(with: $0) }
+        selection = range.flatMap { $0.duration > 0 ? $0 : nil }
+        summary = data.summary(in: selection)
         super.init(frame: frame)
         setAccessibilityElement(true)
         setAccessibilityLabel(title)
         guard hasTiming else {
             selection = nil
+            summary = data.summary(in: nil)
             setAccessibilityRole(.staticText)
             setAccessibilityValue(untimed)
             return
@@ -198,8 +94,8 @@ final class ActivityChart: NSView, NSViewToolTipOwner {
             addSubview(button)
         }
         setAccessibilityRole(.slider)
-        setAccessibilityHelp(localized("Use arrow keys to select an hour. Press Escape to show the full day.",
-                                       "방향키로 시간대를 선택하고 Esc 키로 하루 전체를 표시합니다."))
+        setAccessibilityHelp(localized("Drag on either strip to select a range. Arrow keys move by an hour. Escape clears the selection.",
+                                       "두 시간축에서 드래그로 구간을 선택합니다. 방향키로 한 시간씩 이동하고 Esc 키로 선택을 해제합니다."))
         setAccessibilityMinValue(0)
         setAccessibilityMaxValue(data.hours.count)
         updateAccessibility()
@@ -228,7 +124,7 @@ final class ActivityChart: NSView, NSViewToolTipOwner {
 
     func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag,
               point: NSPoint, userData: UnsafeMutableRawPointer?) -> String {
-        guard let range = range(at: point) else { return "" }
+        guard drag == nil, let range = range(at: point) else { return "" }
         let instant = time(at: point.x, in: range)
         if let span = data.span(at: instant) {
             let note = span.includesGaps ? localized(" · Includes gaps", " · 공백 포함") : ""
@@ -240,39 +136,64 @@ final class ActivityChart: NSView, NSViewToolTipOwner {
     }
 
     override func resetCursorRects() {
-        if !plot.isEmpty { addCursorRect(plot, cursor: .pointingHand) }
+        if !plot.isEmpty { addCursorRect(plot, cursor: .crosshair) }
     }
-    override func mouseEntered(with event: NSEvent) { hovered = index(event) }
-    override func mouseMoved(with event: NSEvent) { hovered = index(event) }
+    override func mouseEntered(with event: NSEvent) { if drag == nil { hovered = index(event) } }
+    override func mouseMoved(with event: NSEvent) { if drag == nil { hovered = index(event) } }
     override func mouseExited(with event: NSEvent) { hovered = nil }
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        guard let range = range(at: point) else { return }
+        cancelDrag()
+        guard let range = range(at: point), bounds.width > 0 else { return }
         window?.makeFirstResponder(self)
-        let instant = time(at: point.x, in: range)
-        if detail.contains(point), let onInspect, let span = data.span(at: instant) {
-            onInspect(span)
-            return
-        }
-        let slot = data.hour(at: instant)
-        // Keep the original scale under the pointer while the detail zooms.
-        drag = (range, slot)
-        choose(slot == selection ? nil : slot)
+        // Defer clicks, including session inspection, until we can rule out
+        // a drag. The source strip must stay still under the pointer.
+        hovered = nil
+        scrollOffset = 0
+        drag = Drag(scale: range, x: point.x, width: bounds.width, onDetail: detail.contains(point),
+                    instant: time(at: point.x, in: range))
     }
 
-    override func mouseDragged(with event: NSEvent) {
+    override func mouseDragged(with event: NSEvent) { updateDrag(event) }
+
+    private func updateDrag(_ event: NSEvent) {
         guard let drag else { return }
         let x = convert(event.locationInWindow, from: nil).x
-        let slot = data.hour(at: time(at: x, in: drag.range))
-        guard slot != drag.slot else { return }
-        self.drag = (drag.range, slot)
-        choose(slot)
+        guard preview != nil || abs(x - drag.x) >= 3 else { return }
+        preview = data.range(from: drag.x / drag.width, to: x / drag.width, in: drag.scale)
     }
 
-    override func mouseUp(with event: NSEvent) { drag = nil }
+    override func mouseUp(with event: NSEvent) {
+        guard let drag else { return }
+        updateDrag(event)
+        let selected = preview
+        cancelDrag()
+        if let selected {
+            select(selected)
+        } else if drag.onDetail, let onInspect, let span = data.span(at: drag.instant) {
+            onInspect(span)
+        } else {
+            let hour = data.hour(at: drag.instant)
+            choose(hour == selectedHour ? nil : hour)
+        }
+    }
+
+    @discardableResult
+    func cancelDrag() -> Bool {
+        guard drag != nil else { return false }
+        drag = nil
+        preview = nil
+        return true
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize != frame.size { cancelDrag() }
+        super.setFrameSize(newSize)
+    }
 
     override func scrollWheel(with event: NSEvent) {
         guard hasTiming else { super.scrollWheel(with: event); return }
+        guard drag == nil else { return }
         if event.phase.contains(.began) || event.phase.contains(.cancelled) || event.phase.contains(.ended) {
             scrollOffset = 0
         }
@@ -301,27 +222,36 @@ final class ActivityChart: NSView, NSViewToolTipOwner {
     }
 
     func choose(_ slot: Int?) {
-        guard hasTiming else { return }
         if let slot, !data.hours.indices.contains(slot) { return }
+        select(slot.map(data.interval))
+    }
+
+    private func select(_ slice: DateInterval?) {
+        guard hasTiming else { return }
+        cancelDrag()
         hovered = nil
-        guard selection != slot else { return }
-        selection = slot
+        guard selection != slice else { return }
+        selection = slice
+        summary = data.summary(in: slice)
         updateAccessibility()
         needsDisplay = true
-        onSelect?(slot)
+        onSelect?()
     }
 
     private func hourDescription(_ index: Int) -> String {
         let hour = data.hours[index]
         let work = localized("Work", "업무") + " " + durationText(hour.work)
         let rest = localized("Break", "휴식") + " " + durationText(hour.rest)
-        return "\(data.range(index)), \(work), \(rest)"
+        return "\(data.range(data.interval(index))), \(work), \(rest)"
     }
 
     private func updateAccessibility() {
-        setAccessibilityValue((selection ?? -1) + 1)
+        setAccessibilityValue(selection.map { data.hour(at: $0.start) + 1 } ?? 0)
         if let selection {
-            setAccessibilityValueDescription(hourDescription(selection))
+            let work = localized("Work", "업무") + " " + durationText(summary.totals.work)
+            let rest = localized("Break", "휴식") + " " + durationText(summary.totals.rest)
+            let estimate = summary.estimatedWork || summary.estimatedRest ? localized(", estimated", ", 추정치") : ""
+            setAccessibilityValueDescription("\(data.range(selection)), \(work), \(rest)" + estimate)
         } else {
             setAccessibilityValueDescription(localized("All hours", "전체 시간"))
         }
@@ -331,7 +261,7 @@ final class ActivityChart: NSView, NSViewToolTipOwner {
     func step(_ delta: Int) {
         let last = data.hours.count - 1
         if let selection {
-            choose(min(last, max(0, selection + delta)))
+            select(data.shifted(selection, byHours: delta))
         } else {
             choose(delta > 0 ? data.occupied.first ?? 0 : data.occupied.last ?? last)
         }
@@ -341,6 +271,7 @@ final class ActivityChart: NSView, NSViewToolTipOwner {
         switch event.keyCode {
         case 123: step(-1)
         case 124: step(1)
+        case 53 where drag != nil: cancelDrag()
         case 53 where selection != nil: choose(nil)
         default: super.keyDown(with: event)
         }
@@ -364,18 +295,29 @@ final class ActivityChart: NSView, NSViewToolTipOwner {
             return
         }
         guard !plot.isEmpty else { return }
-        let current = hovered ?? selection
-        var right = bounds.width - 1
-        for (name, ink, seconds) in [(localized("Break", "휴식"), NSColor.restInk, current.map { data.hours[$0].rest }),
-                                     (localized("Work", "업무"), NSColor.workInk, current.map { data.hours[$0].work })] {
-            let caption = name + (seconds.map { " " + durationText($0) } ?? "")
-            right -= label(caption, x: right, y: 6, size: 12, weight: .medium, color: .labelColor, alignment: 1)
-            ink.setFill()
-            NSBezierPath(roundedRect: .init(x: right-16, y: 9, width: 10, height: 10), xRadius: 2, yRadius: 2).fill()
-            right -= 32
-        }
-        if let current, right > (subviews.last?.frame.maxX ?? 0) + 100 {
-            _ = label(data.range(current), x: right, y: 6, weight: .medium, alignment: 1)
+        // Keep the selected totals in view while the pointer moves over
+        // the enlarged strip. Tooltips still describe individual sessions.
+        let current = selection ?? hovered.map(data.interval)
+        if let preview {
+            let caption = data.range(preview) + "  ·  " + durationText(preview.duration)
+            _ = label(caption, x: bounds.width - 1, y: 5, size: 13, weight: .semibold,
+                      color: .workInk, alignment: 1)
+        } else {
+            let totals = selection == nil ? hovered.map { data.hours[$0] } : summary.totals
+            var right = bounds.width - 1
+            for (name, ink, seconds, approximate) in [
+                (localized("Break", "휴식"), NSColor.restInk, totals?.rest, summary.estimatedRest),
+                (localized("Work", "업무"), NSColor.workInk, totals?.work, summary.estimatedWork)
+            ] {
+                let caption = name + (seconds.map { (approximate ? " ≈" : " ") + durationText($0) } ?? "")
+                right -= label(caption, x: right, y: 6, size: 12, weight: .medium, color: .labelColor, alignment: 1)
+                ink.setFill()
+                NSBezierPath(roundedRect: .init(x: right-16, y: 9, width: 10, height: 10), xRadius: 2, yRadius: 2).fill()
+                right -= 32
+            }
+            if let current, right > (subviews.last?.frame.maxX ?? 0) + 100 {
+                _ = label(data.range(current), x: right, y: 6, weight: .medium, alignment: 1)
+            }
         }
 
         let wide = detailRange
@@ -393,12 +335,34 @@ final class ActivityChart: NSView, NSViewToolTipOwner {
         drawTrack(detail, range: wide, enlarged: true)
         drawAxis(overview, range: data.dayRange, above: true)
         drawAxis(detail, range: wide, above: false)
-        if let current, let highlight = rect(for: data.interval(current), in: data.dayRange, track: overview) {
-            let border = NSBezierPath(roundedRect: highlight.insetBy(dx: 0.5, dy: -3), xRadius: 4, yRadius: 4)
-            NSColor.labelColor.withAlphaComponent(0.75).setStroke()
-            border.lineWidth = 1.5
-            border.stroke()
+        if let preview {
+            drawSelection(preview, in: data.dayRange, track: overview, dimOutside: true)
+            drawSelection(preview, in: wide, track: detail, dimOutside: true)
+        } else if let current {
+            drawSelection(current, in: data.dayRange, track: overview, dimOutside: false)
         }
+    }
+
+    private func drawSelection(_ slice: DateInterval, in range: DateInterval, track: NSRect, dimOutside: Bool) {
+        guard var focus = rect(for: slice, in: range, track: track) else { return }
+        if dimOutside {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(roundedRect: track, xRadius: 4, yRadius: 4).addClip()
+            NSColor.windowBackgroundColor.withAlphaComponent(0.60).setFill()
+            NSRect(x: track.minX, y: track.minY, width: focus.minX - track.minX, height: track.height).fill()
+            NSRect(x: focus.maxX, y: track.minY, width: max(0, track.maxX - focus.maxX), height: track.height).fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        // A one-minute detail selection may occupy less than one device pixel
+        // on the overview. Enlarge its outline only, keeping the dates intact.
+        if focus.width < 4 {
+            focus.origin.x = max(track.minX, min(track.maxX - 4, focus.midX - 2))
+            focus.size.width = 4
+        }
+        let border = NSBezierPath(roundedRect: focus.insetBy(dx: 0.9, dy: -3), xRadius: 3, yRadius: 3)
+        NSColor.labelColor.withAlphaComponent(dimOutside ? 0.95 : 0.75).setStroke()
+        border.lineWidth = dimOutside ? 2 : 1.5
+        border.stroke()
     }
 
     private func drawTrack(_ box: NSRect, range: DateInterval, enlarged: Bool) {
@@ -454,7 +418,7 @@ final class ActivityChart: NSView, NSViewToolTipOwner {
 
     private func drawAxis(_ box: NSRect, range: DateInterval, above: Bool) {
         let capacity = max(2, Int(box.width / 62))
-        let steps: [Double] = [900, 1800, 3600, 7200, 10800, 14400, 21600, 28800, 43200]
+        let steps: [Double] = [60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 14400, 21600, 28800, 43200]
         let step = steps.first { $0 * Double(capacity) >= range.duration } ?? 43200
         let y = above ? box.minY - 21 : box.maxY + 8
         func tick(_ date: Date, _ alignment: CGFloat) {

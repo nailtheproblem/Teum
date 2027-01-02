@@ -19,6 +19,7 @@ struct Tests {
         testReminderSequence()
         testFocusAdvice()
         testActivityHours()
+        testActivityRanges()
         var upgraded = FocusSession()
         upgraded.resumeAfterUpdate(seconds: -1)
         upgraded.resumeAfterUpdate(seconds: 2700)

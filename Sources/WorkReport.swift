@@ -2,15 +2,7 @@ import AppKit
 
 private typealias Span = WorkLedger.Span
 
-func clock(_ date: Date, seconds: Bool = false) -> String {
-    let c = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
-    let text = String(format: "%02d:%02d", c.hour!, c.minute!)
-    return seconds ? text + String(format: ":%02d", c.second!) : text
-}
-
 extension WorkLedger.Span {
-    var includesGaps: Bool { kind == .work && end.timeIntervalSince(start) - seconds >= 1 }
-
     var range: String {
         let precise = seconds < 60
         return clock(start, seconds: precise) + " – " + clock(end, seconds: precise)
@@ -70,18 +62,29 @@ private final class HistoryRows: ReportCanvas {
     static let height: CGFloat = 50
     var selection: Int? { didSet { needsDisplay = true } }
 
-    func populate(_ spans: [Span], reverse: Bool) {
-        for (row, span) in spans.enumerated() {
+    func populate(_ spans: [Span], reverse: Bool, clip: DateInterval?) {
+        for (row, original) in spans.enumerated() {
+            let span = clip.map { original.clipped(to: $0) } ?? original
             let index = reverse ? spans.count - 1 - row : row
             let y = CGFloat(index) * Self.height
             glyph(span.icon, 4, y+16)
             let resumed = row > 0 && spans[row-1].kind != .work && span.kind == .work
             let label = resumed && span.task == nil ? localized("Work resumed", "업무 재개") : span.name
-            text(label, .init(x: 36, y: y+15, width: bounds.width - 332, height: 22), 14, .medium, ink: span.color).autoresizingMask = .width
-            text(span.range, .init(x: bounds.width - 290, y: y+17, width: 157, height: 20), 12,
-                 ink: .secondaryLabelColor, digits: true).autoresizingMask = .minXMargin
-            text(durationText(span.seconds), .init(x: bounds.width - 130, y: y+15, width: 128, height: 22),
-                 14, .medium, align: .right, digits: true).autoresizingMask = .minXMargin
+            let name = text(label, .init(x: 36, y: y+15, width: bounds.width - 332, height: 22), 14, .medium, ink: span.color)
+            name.autoresizingMask = .width
+            let range = text(span.range, .init(x: bounds.width - 290, y: y+17, width: 157, height: 20), 12,
+                             ink: .secondaryLabelColor, digits: true)
+            let duration = text(durationText(span.seconds), .init(x: bounds.width - 130, y: y+15, width: 128, height: 22),
+                                14, .medium, align: .right, digits: true)
+            range.autoresizingMask = .minXMargin
+            duration.autoresizingMask = .minXMargin
+            if span != original {
+                let full = localized("Full session", "전체 세션") + "  ·  " + original.range + "  ·  " + durationText(original.seconds)
+                for field in [name, range, duration] {
+                    field.toolTip = label + "\n" + full
+                    field.setAccessibilityHelp(full)
+                }
+            }
         }
     }
 
@@ -102,13 +105,14 @@ private final class RankingRows: ReportCanvas {
     static let height: CGFloat = 50
     private var entries: [ActivityDay.Entry] = []
 
-    func populate(_ rows: [ActivityDay.Entry]) {
+    func populate(_ rows: [ActivityDay.Entry], estimated: Bool) {
         entries = rows
         for (index, row) in rows.enumerated() {
             let y = CGFloat(index) * Self.height
             let name = text(row.name, .init(x: 0, y: y+5, width: bounds.width - 222, height: 21), 14, .medium)
             name.autoresizingMask = .width
-            text(durationText(row.seconds), .init(x: bounds.width - 218, y: y+5, width: 138, height: 21),
+            let duration = (estimated ? "≈" : "") + durationText(row.seconds)
+            text(duration, .init(x: bounds.width - 218, y: y+5, width: 138, height: 21),
                  14, .medium, align: .right, digits: true).autoresizingMask = .minXMargin
             text(row.percentage, .init(x: bounds.width - 77, y: y+6, width: 77, height: 20),
                  13, .regular, ink: .secondaryLabelColor, align: .right, digits: true).autoresizingMask = .minXMargin
@@ -222,7 +226,7 @@ private final class ReportPage: ReportCanvas {
     }
 
     func populate(_ day: WorkLedger.Day, asOf date: Date, isToday: Bool, historyError: Bool,
-                  reverse: Bool, section: Int, selectedHour: Int?) {
+                  reverse: Bool, section: Int, selection: DateInterval?) {
         self.isToday = isToday
         let spans = day.spans
         let hour = Calendar.current.component(.hour, from: date)
@@ -309,7 +313,7 @@ private final class ReportPage: ReportCanvas {
             return
         }
 
-        let plot = ActivityChart(frame: .zero, data: data, selected: selectedHour)
+        let plot = ActivityChart(frame: .zero, data: data, selected: selection)
         chart = plot
         addSubview(plot)
         separator.boxType = .separator
@@ -324,7 +328,7 @@ private final class ReportPage: ReportCanvas {
         addSubview(sections)
         positionViews()
         addSubview(details, positioned: .below, relativeTo: sections)
-        plot.onSelect = { [weak self] _ in self?.showDetails() }
+        plot.onSelect = { [weak self] in self?.showDetails() }
         self.activity = data
         self.spans = spans
         self.reverse = reverse
@@ -346,16 +350,19 @@ private final class ReportPage: ReportCanvas {
     @objc private func allHours() { chart?.choose(nil) }
 
     private func showDetails() {
-        guard let data = activity else { return }
+        guard let data = activity, let chart else { return }
         details.subviews.forEach { $0.removeFromSuperview() }
         scroll.documentView = nil
-        let selected = chart?.selection
+        let selected = chart.selection
         let history = sections.selectedSegment == 2
-        chart?.onInspect = nil
+        chart.onInspect = nil
         let byTask = sections.selectedSegment == 1
         let width = details.bounds.width
         let right = width - (history ? 129 : 34)
-        let hour = selected.map { data.hours[$0] } ?? data.all
+        let summary = chart.summary
+        let totals = summary.totals
+        let estimated = summary.estimatedWork || (!history && !byTask && summary.estimatedApps)
+        let custom = selected != nil && chart.selectedHour == nil
         if let selected {
             let reset = NSButton(title: data.range(selected), target: self, action: #selector(allHours))
             reset.image = symbol("xmark.circle.fill", size: 13)
@@ -369,38 +376,52 @@ private final class ReportPage: ReportCanvas {
             reset.autoresizingMask = .minXMargin
             details.addSubview(reset)
         } else if !history {
-            details.text(localized("All day  ·  ", "하루 전체  ·  ") + durationText(hour.work),
+            details.text(localized("All day  ·  ", "하루 전체  ·  ") + durationText(totals.work),
                          .init(x: 302, y: 5, width: width - 336, height: 21), 13, .medium,
                          ink: .secondaryLabelColor, align: .right, digits: true).autoresizingMask = .width
         }
 
         let height = details.bounds.height
         var footer: String
-        if data.missing > 0.5 {
+        if summary.estimatedWork || summary.estimatedRest {
+            footer = localized("≈ marks estimates where exact times are unavailable.",
+                               "≈ 표시는 정확한 시각 정보가 없는 구간의 추정치입니다.")
+        } else if estimated {
+            footer = localized("≈ App times are estimated from each app’s share of the hour.",
+                               "≈ 앱별 시간은 시간대별 사용 비율로 추정한 값입니다.")
+        } else if data.missing > 0.5 {
             let missing = durationText(data.missing)
             footer = localized("\(missing) without timestamps is included only in the daily total.",
                                "시간 정보가 없는 \(missing)은 하루 합계에만 포함됩니다.")
         } else if !data.partialHours.isEmpty || spans.contains(where: \.includesGaps) {
             footer = localized("Hatching marks intervals with incomplete timing details.",
                                "빗금은 세부 시각 정보가 불완전한 구간입니다.")
-        } else if isToday && byTask && hour.work > 0 && hour.tasks.isEmpty {
+        } else if isToday && byTask && totals.work > 0 && totals.tasks.isEmpty {
             footer = localized("Choose Current Task from the menu to start tracking tasks.", "메뉴에서 ‘현재 작업’을 선택하면 작업별 기록이 시작됩니다.")
         } else {
             footer = selected == nil
-                ? localized("Select an hour to see its breakdown.", "시간대를 선택하면 상세 내역이 표시됩니다.")
-                : localized("Select the same hour or press Esc to show the full day.", "같은 시간대를 다시 선택하거나 Esc 키를 누르면 하루 전체가 표시됩니다.")
+                ? localized("Click an hour or drag across either strip to select a range.", "시간대를 클릭하거나 두 시간축에서 드래그해 구간을 선택하세요.")
+                : localized("Drag to select another range. Press Esc to show the full day.", "드래그로 구간을 다시 선택하거나 Esc 키로 하루 전체를 표시하세요.")
         }
         let top: CGFloat = 42
-        var empty = hour.rest > 0
-            ? localized("Break time", "휴식 시간") + "  ·  " + durationText(hour.rest)
-            : localized("No work recorded for this hour.", "이 시간대에 기록된 업무가 없습니다.")
+        var empty = custom ? localized("No work recorded in this range.", "선택한 구간에 기록된 업무가 없습니다.")
+                           : localized("No work recorded for this hour.", "이 시간대에 기록된 업무가 없습니다.")
+        if totals.rest > 0 {
+            empty = localized("Break time", "휴식 시간") + "  ·  " + (summary.estimatedRest ? "≈" : "") + durationText(totals.rest)
+        }
         if history {
             let visible = selected.map(data.spans(in:)) ?? spans
-            if selected != nil {
-                footer = localized("Sessions show their full duration, including time outside the selected hour.",
-                                   "선택한 시간대에 걸쳐 있는 세션은 전체 구간이 표시됩니다.")
+            if custom && visible.contains(where: \.includesGaps) {
+                footer = localized("Sessions with gaps show their full duration.", "공백이 포함된 세션은 전체 시간이 표시됩니다.")
+            } else if custom && !visible.isEmpty {
+                footer = localized("Only time within the selection is shown. Hover for full sessions.",
+                                   "선택한 구간의 시간만 표시됩니다. 항목 위에 포인터를 올리면 전체 시간이 표시됩니다.")
+            } else if selected != nil && !visible.isEmpty {
+                footer = localized("Sessions overlapping the selection show their full duration.",
+                                   "선택한 구간과 겹치는 세션은 전체 시간이 표시됩니다.")
             }
-            empty = localized("No sessions recorded for this hour.", "이 시간대에 기록된 세션이 없습니다.")
+            empty = custom ? localized("No sessions recorded in this range.", "선택한 구간에 기록된 세션이 없습니다.")
+                           : localized("No sessions recorded for this hour.", "이 시간대에 기록된 세션이 없습니다.")
             if !visible.isEmpty {
                 sort.title = reverse ? localized("Newest", "최신순") : localized("Oldest", "오래된순")
                 sort.image = symbol(reverse ? "arrow.up" : "arrow.down", size: 11)
@@ -413,11 +434,11 @@ private final class ReportPage: ReportCanvas {
                 sort.autoresizingMask = .minXMargin
                 details.addSubview(sort)
                 let rows = HistoryRows(frame: .init(x: 0, y: 0, width: width - 68, height: CGFloat(visible.count)*HistoryRows.height))
-                rows.populate(visible, reverse: reverse)
+                rows.populate(visible, reverse: reverse, clip: custom ? selected : nil)
                 scroll.documentView = rows
                 let count = visible.count
                 let reverse = self.reverse
-                chart?.onInspect = { [weak rows] span in
+                chart.onInspect = { [weak rows] span in
                     guard let index = visible.firstIndex(of: span) else { return }
                     let row = reverse ? count - 1 - index : index
                     rows?.selection = row
@@ -426,10 +447,10 @@ private final class ReportPage: ReportCanvas {
                 }
             }
         } else {
-            let rows = data.breakdown(hour: selected, byTask: byTask)
+            let rows = data.breakdown(totals, byTask: byTask)
             if !rows.isEmpty {
                 let ranking = RankingRows(frame: .init(x: 0, y: 0, width: width - 68, height: CGFloat(rows.count)*RankingRows.height))
-                ranking.populate(rows)
+                ranking.populate(rows, estimated: estimated)
                 scroll.documentView = ranking
             }
         }
@@ -497,11 +518,11 @@ final class WorkReport: NSWindow, NSWindowDelegate {
         let day = pastDate.map { history?.load($0) ?? WorkLedger.Day(start: $0) } ?? today
         let old = contentView as? ReportPage
         if let old, old.chart != nil { section = max(0, old.sections.selectedSegment) }
-        let hour = old?.chart?.dayStart == day.start ? old?.chart?.selection : nil
+        let selection = old?.chart?.dayStart == day.start ? old?.chart?.selection : nil
         let page = ReportPage(frame: .init(origin: .zero, size: contentView?.bounds.size ?? frame.size))
         page.populate(day, asOf: date, isToday: pastDate == nil,
                       historyError: history?.hasUnsavedDays == true || (pastDate != nil && history?.readFailed == true),
-                      reverse: newestFirst, section: section, selectedHour: hour)
+                      reverse: newestFirst, section: section, selection: selection)
         for (button, action) in [(page.reload, #selector(reload)), (page.sort, #selector(sortRows)),
                                  (page.back, #selector(previousDay)), (page.forward, #selector(nextDay)),
                                  (page.todayButton, #selector(goToday)), (page.dateButton, #selector(showCalendar))] {
@@ -555,11 +576,17 @@ final class WorkReport: NSWindow, NSWindowDelegate {
     @objc private func sortRows() { newestFirst.toggle(); render() }
 
     func windowWillClose(_ notification: Notification) {
+        (contentView as? ReportPage)?.chart?.cancelDrag()
         picker?.close()
         onClose?()
     }
 
+    func windowDidResignKey(_ notification: Notification) {
+        (contentView as? ReportPage)?.chart?.cancelDrag()
+    }
+
     override func cancelOperation(_ sender: Any?) {
+        if (contentView as? ReportPage)?.chart?.cancelDrag() == true { return }
         if let chart = (contentView as? ReportPage)?.chart, chart.selection != nil {
             chart.choose(nil)
         } else { close() }
