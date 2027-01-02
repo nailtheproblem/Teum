@@ -36,7 +36,10 @@ private struct Trace {
         [MiniTimerMode.elapsed, .desk, .current].map { timer.reading($0, session: session, at: session.time) }
     }
 
-    var ring: TimerHistory.Ring { timer.ring(at: session.time) }
+    var rest: Double {
+        timer.reading(.elapsed, session: session, at: session.time)
+            - timer.reading(.desk, session: session, at: session.time)
+    }
 }
 
 extension Tests {
@@ -69,7 +72,7 @@ extension Tests {
             let rest = seconds <= 7200 ? seconds : 0
             checkReport(clock.ledger.today, work: 85, rest: rest, "Lock lasting \(seconds)")
             check(clock.ledger.today.tasks["Plan"] == 85, "Screen locks never earn task credit")
-            check(clock.ring.rest == min(rest, 3585), "Only the visible part of a lock is in the ring")
+            check(clock.rest == rest, "Count all qualifying lock time in the elapsed digits")
             if seconds > 0 {
                 check(clock.readings == [85 + rest, 85, 15], "Separate desk time, elapsed time and new stretch")
                 check(clock.ledger.today.spans.filter { $0.screenLock == true }.count == (rest > 0 ? 1 : 0),
@@ -132,7 +135,7 @@ extension Tests {
         check(clock.session.restEnd == 360, "A screen lock does not extend the manual countdown")
         clock.sample(360, 360)
         checkReport(clock.ledger.today, work: 60, rest: 300, "Lock inside a manual break")
-        check(clock.ring.rest == 300, "Manual and locked time never overlap")
+        check(clock.rest == 300, "Manual and locked time never overlap")
 
         clock = Trace()
         clock.sample(0, 0)
@@ -155,7 +158,7 @@ extension Tests {
         clock.sample(540, 540)
         clock.sample(550, 550)
         checkReport(clock.ledger.today, work: 70, rest: 450, "Unlock before display wake")
-        check(clock.ring.rest == 450, "Lock starts exactly at the preceding automatic break's end")
+        check(clock.rest == 450, "Lock starts exactly at the preceding automatic break's end")
 
         clock = Trace()
         for t in stride(from: 0.0, through: 2700, by: 60) { clock.sample(t, t) }
@@ -205,9 +208,9 @@ extension Tests {
                           "50 + 10 + 7 in \(mode)")
                     clock.sample(4020, 4020)
                 }
-                let expected = TimerHistory.Arc(kind: .rest, start: 2580.0 / 3600, end: 3180.0 / 3600)
-                check(clock.ring.arcs.filter { $0.kind == .rest } == [expected], "Rest occupies minutes 43–53")
-                check(clock.ring.desk == 3000 && clock.ring.idle == 0, "50 desk minutes in the last hour")
+                check(clock.rest == 600, "Total rest survives the mode changes")
+                let reading = TimerReadout(clock.session, at: 4020, history: clock.timer, mode: .elapsed)
+                check(reading.fraction == 420.0 / 2700, "Previous work and rest never fill the new stretch")
                 checkReport(clock.ledger.today, work: chat ? 3300 : 3420, rest: 600, "50 + 10 + 7")
                 check(clock.alerts == [2700] && clock.session.reminderAt == 2700, "Break clears the follow-up")
                 for t in stride(from: 4050.0, through: 6300, by: 30) { clock.sample(t, t) }
@@ -226,7 +229,7 @@ extension Tests {
         clock.sample(140, 60)
         clock.sample(220, 60)
         clock.sample(360, 60)
-        check(clock.readings == [360, 60, 0] && clock.ring.rest == 300, "Change threshold during idle")
+        check(clock.readings == [360, 60, 0] && clock.rest == 300, "Change threshold during idle")
         checkReport(clock.ledger.today, work: 60, rest: 300, "Roll back across both threshold changes")
     }
 
@@ -242,7 +245,7 @@ extension Tests {
             clock.sample(400, 400)
             let rest = lock >= 360 ? lock - 60 : 0
             check(clock.readings == [lock + 10, lock + 10 - rest, 10], "Lock at \(lock) readings")
-            check(clock.ring.rest == rest, "Lock at \(lock) ring")
+            check(clock.rest == rest, "Lock at \(lock) rest")
             checkReport(clock.ledger.today, work: lock >= 360 ? 70 : 130, rest: rest, "Lock at \(lock)")
         }
         var clock = Trace()
@@ -257,7 +260,7 @@ extension Tests {
         clock.sample(390, 388)
         clock.sample(395, 395)
         clock.sample(405, 405)
-        check(clock.readings == [219.75, 70, 10] && clock.ring.rest == 149.75, "Sleep during countdown")
+        check(clock.readings == [219.75, 70, 10] && clock.rest == 149.75, "Sleep during countdown")
         checkReport(clock.ledger.today, work: 70, rest: 149.75, "Two locks during manual break")
 
         // The app-activation grace period must not admit a locked-screen event.
@@ -283,7 +286,7 @@ extension Tests {
         clock.sample(80, nil, blocked: true)
         for t in [100.0, 180, 220, 300, 360] { clock.sample(t, 60) }
         clock.sample(400, 400)
-        check(clock.ring.rest == 300 && clock.readings == [380, 80, 0], "Clip rest at wake")
+        check(clock.rest == 300 && clock.readings == [380, 80, 0], "Clip rest at wake")
         checkReport(clock.history!.load(clock.origin), work: 80, rest: 100, "From wake to midnight")
         checkReport(clock.ledger.today, work: 0, rest: 200, "From midnight to fresh input")
     }
@@ -316,7 +319,7 @@ extension Tests {
                 checkReport(before, work: work, rest: min(400, restEnd) - 60, "\(name) before midnight")
                 checkReport(after, work: 402 - max(400, input), rest: max(0, restEnd - 400), "\(name) after midnight")
                 check(before?.tasks["Task"] == work && after.task == nil && after.tasks.isEmpty, "\(name) task split")
-                check(clock.ring.rest == restEnd - 60 && clock.session.elapsed == 402 - input, "\(name) timer")
+                check(clock.rest == restEnd - 60 && clock.session.elapsed == 402 - input, "\(name) timer")
                 if input < 400 {
                     // The brief return can itself be followed by a confirmed break.
                     clock.sample(input + 300, input)
@@ -405,7 +408,7 @@ extension Tests {
             clock.sample(360, 60, adjustment: shift)
             checkReport(clock.history!.load(clock.origin), work: 60, rest: 20, "Sunday before \(shift)")
             checkReport(clock.ledger.today, work: 0, rest: 280, "Monday after \(shift)")
-            check(clock.readings == [360, 60, 0] && clock.ring.rest == 300, "Independent of wall corrections")
+            check(clock.readings == [360, 60, 0] && clock.rest == 300, "Independent of wall corrections")
         }
 
         var clock = Trace()
@@ -461,7 +464,7 @@ extension Tests {
         for t in [120.0, 145, 360] { clock.sample(t, 60, adjustment: -60) }
         checkReport(clock.history!.load(clock.origin), work: 60, rest: 70, "Before midnight twice")
         checkReport(clock.ledger.today, work: 0, rest: 230, "After midnight twice")
-        check(clock.ring.rest == 300 && clock.readings == [360, 60, 0], "No duplicated rest on rewind")
+        check(clock.rest == 300 && clock.readings == [360, 60, 0], "No duplicated rest on rewind")
     }
 
     private static func testDateRevisitAndSkippedDays(_ folder: URL) {

@@ -29,8 +29,7 @@ struct LedgerLoad {
         }
         precondition(ledger.today.apps.count == 3 && ledger.today.tasks.count == 3)
         precondition(session.elapsed == 36000 && ledger.today.total == 27000)
-        let ring = timer.ring(at: session.time)
-        precondition(ring.arcs.count == 1 && ring.desk == 3600 && ring.rest == 0)
+        precondition(timer.reading(.desk, session: session, at: session.time) == 36000)
         precondition(timer.reading(.elapsed, session: session, at: session.time) == 36000)
         precondition(session.interruptions.current.kakao.seconds == 9000)
         precondition(ledger.today.spans.count == 60 && ledger.today.spans.allSatisfy { $0.seconds == 450 })

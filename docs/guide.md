@@ -43,7 +43,7 @@ Switching displays preserves the timer and the next reminder. The first two tota
 
 At 100 minutes the mini timer widens to leave space between the ring and the digits. It returns to its compact width for shorter readings and break countdowns.
 
-The clock ring reads clockwise from the top. One turn covers the last 60 minutes. Mint marks activity, brown marks manual and confirmed automatic breaks, and pale tan marks observed input gaps that have yet to qualify as a break. Grey indicates untracked time. A 10-minute break fills one sixth of the ring. Hover for the durations, or open the menu to check progress towards the next reminder. The ring works with work tracking off and stays in memory only.
+The ring shows progress towards the next reminder, just like the menu. Changing the digits leaves this ring unchanged. Seven minutes after a break, both rings show 7 of 45 minutes at the default goal, even if the digits show 67:00. Hover for the current stretch and target. During a countdown, both rings show how much of the five-minute break has passed.
 
 ## When you keep working
 
@@ -65,7 +65,7 @@ See the four stages after choosing **10 More Minutes** in [English](images/remin
 
 **Work time** counts only selected foreground apps up to the idle threshold. When a full five-minute idle break is confirmed, Teum reclassifies the provisional work after the last input as a break. Locking the screen, sleeping or pausing closes the work interval. Work credit resumes on fresh input in a selected app. Teum does not distinguish websites within a browser.
 
-**Screen lock breaks** count from lock to unlock, even for a trip away of less than five minutes. If you lock during a session or break for up to two hours, **Sessions** shows the whole interval. The ring shows the part within the last hour in brown. Sleep during the lock counts once, and a manual break keeps its original deadline. A longer lock adds nothing. The next movement reminder starts counting from fresh activity.
+**Screen lock breaks** count from lock to unlock, even for a trip away of less than five minutes. If you lock during a session or break for up to two hours, **Sessions** shows the whole interval. Sleep during the lock counts once, and a manual break keeps its original deadline. A longer lock adds nothing. The next movement reminder starts counting from fresh activity.
 
 Teum needs to observe both the lock and the unlock while running. It leaves earlier gaps in the record as they were. A lock while the timer is paused or before the first session adds no break.
 

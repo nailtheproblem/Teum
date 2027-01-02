@@ -25,7 +25,7 @@ final class SummaryView: NSView {
     private let target = label(13, .medium, secondary: true)
     private let detail = label(12, .regular, secondary: true)
     private let glyph = NSImageView()
-    private var fraction = 0.0
+    private(set) var fraction = 0.0
     private var color = jade
 
     init() {
@@ -93,7 +93,7 @@ final class SummaryView: NSView {
         if fraction > 0 {
             let arc = NSBezierPath()
             arc.appendArc(withCenter: center, radius: 25, startAngle: 90,
-                          endAngle: 90 - 360 * min(fraction, 1), clockwise: true)
+                          endAngle: 90 - 360 * fraction, clockwise: true)
             arc.lineWidth = 4
             arc.lineCapStyle = .round
             color.setStroke()

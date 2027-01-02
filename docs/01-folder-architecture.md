@@ -8,8 +8,9 @@ Teum is a single macOS menu bar app. The [Makefile](../Makefile) compiles Swift 
 | --- | --- |
 | [main.swift](../Sources/main.swift), [TeumApp.swift](../Sources/TeumApp.swift) | Launch the accessory app, observe workspace and lock events, sample activity, schedule ticks and connect menu actions to state. |
 | [FocusSession.swift](../Sources/FocusSession.swift), [ReminderPrompt.swift](../Sources/ReminderPrompt.swift) | Own the desk clock, deadlines, breaks, screen lock eligibility and the sequence of movement prompts. The prompt chooses localized copy from the stage and the previous response. |
-| [MiniTimer.swift](../Sources/MiniTimer.swift), [Views.swift](../Sources/Views.swift) | Project session time into the floating clock and menu. Present nonactivating reminders, previews and Focus suggestions. |
-| [TimerHistory.swift](../Sources/TimerHistory.swift) | Project the three mini timer modes from cumulative totals and the current session. Keep a bounded, in-memory record of desk time, breaks and observed input gaps for the ring, even with reports off. |
+| [MiniTimer.swift](../Sources/MiniTimer.swift), [Views.swift](../Sources/Views.swift) | Render the shared progress reading on the floating clock and menu. Present nonactivating reminders, previews and Focus suggestions. |
+| [TimerReadout.swift](../Sources/TimerReadout.swift) | Project the selected digits and the common reminder or countdown progress between activity checks. |
+| [TimerHistory.swift](../Sources/TimerHistory.swift) | Keep cumulative desk and break totals plus the open interval for the three digit modes, even with reports off. |
 | [WorkLedger.swift](../Sources/WorkLedger.swift) | Attribute time to apps, tasks, hours and intervals, splitting work and breaks at local midnight. |
 | [WorkHistory.swift](../Sources/WorkHistory.swift) | Save completed days locally, list dates from filenames and read individual reports on demand. |
 | [ActivityDay.swift](../Sources/ActivityDay.swift) | Project a saved day onto clock time. Bound selections, intersect intervals and calculate range totals from the existing hourly and session data. |

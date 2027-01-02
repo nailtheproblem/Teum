@@ -199,9 +199,9 @@ import AppKit
         advance(300, gap: 300)
         advance(300)
         for _ in 0..<7 { advance(60) }
-        let ring = delegate.mini.clock.historyRing
+        let progress = delegate.mini.clock.readout?.fraction
         let work = delegate.work.today.total
-        precondition(ring.rest == 600 && delegate.mini.clock.readout?.text == "22:00")
+        precondition(progress == 420.0 / 2700 && delegate.mini.clock.readout?.text == "22:00")
         for (mode, example, expected) in [(MiniTimerMode.desk, "57:00", "12:00"),
                                           (.current, "07:00", "07:00"), (.elapsed, "67:00", "22:00")] {
             select("Settings…")
@@ -211,7 +211,7 @@ import AppKit
             precondition(MiniTimerMode(defaults: prefs) == saved)
             button("Save").performClick(nil)
             precondition(MiniTimerMode(defaults: prefs) == mode && delegate.settings == nil)
-            precondition(delegate.mini.clock.readout?.text == expected && delegate.mini.clock.historyRing == ring)
+            precondition(delegate.mini.clock.readout?.text == expected && delegate.mini.clock.readout?.fraction == progress)
             precondition(delegate.session.elapsed == 420 && delegate.session.reminderAt == 2700)
             precondition(delegate.work.today.total == work)
         }

@@ -309,7 +309,7 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateMini(at now: TimeInterval) {
         let readout = TimerReadout(session, at: now, history: timerHistory, mode: miniMode)
-        mini.clock.update(readout, ring: readout.phase == .resting ? .init() : timerHistory.ring(at: now))
+        mini.clock.update(readout)
     }
 
     private func renderStatus(app: String?) {

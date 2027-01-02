@@ -1,51 +1,8 @@
 import AppKit
 
-/// A display-only projection between the session's next two activity checks.
-struct TimerReadout: Equatable {
-    let phase: FocusSession.Phase
-    let mode: MiniTimerMode
-    let seconds: Int
-    let total: Int
-
-    init(_ session: FocusSession, at now: TimeInterval) {
-        self.init(session, at: now, history: TimerHistory(), mode: .current)
-    }
-
-    init(_ session: FocusSession, at now: TimeInterval, history: TimerHistory, mode: MiniTimerMode) {
-        self.mode = mode
-        if let end = session.countdownEnd {
-            phase = .resting
-            seconds = Int(ceil(max(0, end - now)))
-            total = Int(FocusSession.restLength)
-        } else {
-            phase = session.phase
-            seconds = Int(history.reading(mode, session: session, at: now) + 0.000_001)
-            total = Int(ceil(session.reminderAt))
-        }
-    }
-
-    var text: String { String(format: "%02d:%02d", seconds / 60, seconds % 60) }
-    var fraction: Double {
-        Double(phase == .resting ? total - seconds : seconds) / Double(total)
-    }
-
-    // Align to the actual second boundary, including after app switches.
-    static func nextChange(_ session: FocusSession, at now: TimeInterval,
-                           history: TimerHistory, mode: MiniTimerMode) -> TimeInterval? {
-        let progress: TimeInterval
-        if let end = session.countdownEnd { progress = now - end }
-        else if session.phase == .measuring || (mode == .elapsed && history.automaticRest) {
-            progress = history.reading(mode, session: session, at: now)
-        } else { return nil }
-        return 1 - (progress - floor(progress))
-    }
-}
-
 final class MiniTimerView: NSView, NSViewToolTipOwner {
     static let size = NSSize(width: 72, height: 26)
     private static let mint = NSColor(srgbRed: 0.35, green: 0.91, blue: 0.76, alpha: 1)
-    private static let coffee = NSColor(srgbRed: 0.80, green: 0.49, blue: 0.28, alpha: 1)
-    private static let sand = NSColor(srgbRed: 0.83, green: 0.69, blue: 0.55, alpha: 1)
     private static let font = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
     private static let compactText = "00:00" as NSString
     private static let compactTextSize = compactText.size(withAttributes: [.font: font])
@@ -54,7 +11,6 @@ final class MiniTimerView: NSView, NSViewToolTipOwner {
     private var dragged = false
     var showMenu: (() -> Void)?
     private(set) var readout: TimerReadout?
-    private(set) var historyRing = TimerHistory.Ring()
 
     init() {
         super.init(frame: NSRect(origin: .zero, size: Self.size))
@@ -69,10 +25,9 @@ final class MiniTimerView: NSView, NSViewToolTipOwner {
     }
     required init?(coder: NSCoder) { fatalError("No storyboard") }
 
-    func update(_ value: TimerReadout, ring: TimerHistory.Ring) {
-        guard value != readout || ring != historyRing else { return }
+    func update(_ value: TimerReadout) {
+        guard value != readout else { return }
         readout = value
-        historyRing = ring
         // The digits are monospaced. Only a change in length needs a new measurement.
         let previousLength = text.length
         text = value.text as NSString
@@ -95,46 +50,28 @@ final class MiniTimerView: NSView, NSViewToolTipOwner {
         addToolTip(bounds, owner: self, userData: nil)
     }
 
-    // Only format a breakdown when AppKit requests one. Re-registering a
+    // Only format progress when AppKit requests one. Re-registering a
     // tooltip on every tick can dismiss it while the pointer is still.
     private var readingLabel: String {
         guard let readout else { return "" }
         return readout.phase == .resting ? localized("Break remaining", "남은 휴식 시간") : readout.mode.title(.current)
     }
 
-    private var breakdown: String {
-        let ring = historyRing
-        guard readout?.phase != .resting, !ring.arcs.isEmpty else { return "" }
-        var details = [String]()
-        details.append(localized("Last 60 minutes", "최근 60분"))
-        if ring.desk > 0 { details.append(localized("Active ", "사용 ") + durationText(ring.desk)) }
-        if ring.rest > 0 { details.append(localized("Break ", "휴식 ") + durationText(ring.rest)) }
-        if ring.idle > 0 { details.append(localized("Idle ", "입력 공백 ") + durationText(ring.idle)) }
-        return details.joined(separator: " · ")
+    private var progressLabel: String {
+        guard let readout, readout.phase != .resting else { return "" }
+        return localized("Reminder progress", "휴식 알림 진행도") + " · " + readout.progressText
     }
 
     func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag,
               point: NSPoint, userData: UnsafeMutableRawPointer?) -> String {
         let action = localized("Click to open the menu or drag to move", "클릭하여 메뉴 열기 · 드래그하여 이동")
-        return [readingLabel, breakdown, action].filter { !$0.isEmpty }.joined(separator: "\n")
+        return [readingLabel, progressLabel, action].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     override func accessibilityValue() -> Any? {
         guard let readout else { return nil }
-        let summary = breakdown
+        let summary = progressLabel
         return readingLabel + " " + readout.text + (summary.isEmpty ? "" : ". " + summary)
-    }
-
-    private func stroke(from start: Double, to end: Double, color: NSColor, width: CGFloat) {
-        guard end > start else { return }
-        let arc = NSBezierPath()
-        arc.appendArc(withCenter: NSPoint(x: 15, y: 13), radius: 6.5, startAngle: 90 - 360 * start,
-                      endAngle: 90 - 360 * end, clockwise: true)
-        arc.lineWidth = width
-        // Flat ends keep adjacent durations proportional on the 13-point dial.
-        arc.lineCapStyle = .butt
-        color.setStroke()
-        arc.stroke()
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -154,20 +91,13 @@ final class MiniTimerView: NSView, NSViewToolTipOwner {
         ring.lineWidth = 1.6
         NSColor.white.withAlphaComponent(0.25).setStroke()
         ring.stroke()
-        if value.phase == .resting {
-            stroke(from: 0, to: min(value.fraction, 1), color: accent, width: 1.8)
-        } else {
-            for arc in historyRing.arcs {
-                switch arc.kind {
-                case .desk:
-                    stroke(from: arc.start, to: arc.end, color: Self.mint, width: 1.9)
-                case .rest:
-                    stroke(from: arc.start, to: arc.end, color: Self.coffee, width: 2.4)
-                case .idle:
-                    stroke(from: arc.start, to: arc.end, color: Self.sand, width: 1.5)
-                case .inactive: break
-                }
-            }
+        if value.fraction > 0 {
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: NSPoint(x: 15, y: 13), radius: 6.5, startAngle: 90,
+                          endAngle: 90 - 360 * value.fraction, clockwise: true)
+            arc.lineWidth = 1.8
+            accent.setStroke()
+            arc.stroke()
         }
         let hands = NSBezierPath()
         hands.lineWidth = 1.4

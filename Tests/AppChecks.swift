@@ -68,6 +68,12 @@ struct AppChecks {
         }
         precondition(reads == 0 && scans == 0 && delegate.session.phase == .outside)
         let mini = delegate.mini
+        func checkProgress() {
+            delegate.menuWillOpen(root)
+            let header = root.items.first?.view as! SummaryView
+            precondition(header.fraction == mini.clock.readout?.fraction, "The menu and floating clock share progress")
+            delegate.menuDidClose(root)
+        }
         precondition(mini.isVisible && !mini.canBecomeKey && !mini.canBecomeMain)
         precondition(mini.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary]))
         precondition(mini.clock.readout?.text == "00:00" && mini.frame.size == NSSize(width: 72, height: 26))
@@ -114,6 +120,7 @@ struct AppChecks {
         refresh()
         precondition(abs(delegate.session.elapsed - 10) < 0.0001 && delegate.session.paused)
         precondition(mini.clock.readout?.text == "00:10")
+        checkProgress()
         select(root, "Resume Timer")
         time = 30
         refresh()
@@ -132,7 +139,7 @@ struct AppChecks {
         precondition(delegate.session.elapsed == 2655)
         // Keep the original 20 seconds of desk time, excluding sleep and pause.
         precondition(mini.isVisible && mini.clock.readout?.text == "44:35")
-        precondition(mini.clock.historyRing.rest == 0)
+        precondition(mini.clock.readout?.fraction == 2655.0 / 2700)
         front = "com.kakao.KakaoTalkMac"
         refresh()
         let workBeforeKakao = delegate.work.today.total
@@ -404,18 +411,22 @@ struct AppChecks {
         for _ in 1...7 { time += 60; refresh() }
         select(root, "Show Mini Timer")
         precondition(mini.isVisible && mini.clock.readout?.text == "67:00")
-        precondition(abs(mini.clock.historyRing.rest - 600) < 0.001)
+        precondition(mini.clock.readout?.progressText == "07:00 / 50:00")
         precondition(abs(delegate.session.elapsed - 420) < 0.001 && delegate.session.reminderAt == 3000)
+        checkProgress()
+        precondition(mini.clock.readout?.fraction == 420.0 / 3000)
         precondition(prefs.data(forKey: "todayWork") == nil && delegate.work.today.total == 0)
         select(root, "Reset Timer")
-        precondition(mini.clock.readout?.text == "00:00" && mini.clock.historyRing.arcs.isEmpty)
+        precondition(mini.clock.readout?.text == "00:00" && mini.clock.readout?.fraction == 0)
         select(root, "Take a 5-Minute Break")
         time += 15
         refresh()
         precondition(mini.clock.readout?.text == "04:45")
+        checkProgress()
+        precondition(mini.clock.readout?.fraction == 15.0 / 300)
         select(root, "Reset Timer")
         precondition(delegate.session.restEnd == nil && mini.clock.readout?.text == "00:00")
-        precondition(mini.clock.historyRing.arcs.isEmpty)
+        precondition(mini.clock.readout?.fraction == 0)
         // Return to an unselected app between two checks. The last input
         // ends the break even when the work ledger is switched off.
         time += 90
@@ -436,7 +447,7 @@ struct AppChecks {
         idle = 1
         time += 3
         refresh()
-        precondition(abs(mini.clock.historyRing.rest - 600) < 0.001)
+        precondition(mini.clock.readout?.fraction == 0)
         precondition(mini.clock.readout?.text == "11:30" && !delegate.session.started)
         let outsideReads = reads
         time += 30
@@ -458,7 +469,7 @@ struct AppChecks {
         event(lock)
         time += 90
         event(unlock)
-        precondition(mini.clock.readout?.text == "02:00" && mini.clock.historyRing.rest == 90)
+        precondition(mini.clock.readout?.text == "02:00" && mini.clock.readout?.fraction == 0)
         precondition(prefs.data(forKey: "todayWork") == nil, "The ring also works with logging off")
 
         refresh()
@@ -487,7 +498,7 @@ struct AppChecks {
         time += 5
         event(unlock)
         event(unlock)
-        precondition(mini.isVisible && mini.clock.readout?.text == "03:45" && mini.clock.historyRing.rest == 180)
+        precondition(mini.isVisible && mini.clock.readout?.text == "03:45" && mini.clock.readout?.fraction == 0)
         precondition(delegate.work.today.total == beforeLock && delegate.session.elapsed == 0)
         let locks = delegate.work.today.spans.filter { $0.screenLock == true }
         precondition(locks.count == 1 && locks[0].seconds == 180)
@@ -503,7 +514,7 @@ struct AppChecks {
         event(lock)
         time += 300
         event(unlock)
-        precondition(delegate.work.today == saved && mini.clock.historyRing.rest == 180)
+        precondition(delegate.work.today == saved && mini.clock.readout?.text == "03:45")
 
         // A display or session notification can close an automatic break
         // before the lock arrives. Only the actual lock adds more rest.
@@ -521,7 +532,7 @@ struct AppChecks {
             idle = 310
             time += idle
             refresh()
-            precondition(delegate.work.automaticRest && mini.clock.historyRing.rest == 310)
+            precondition(delegate.work.automaticRest && mini.clock.readout?.text == "05:55")
             let count = delegate.work.today.spans.filter { $0.screenLock == true }.count
             event(sleep)
             time += 1
@@ -534,7 +545,7 @@ struct AppChecks {
             event(wake)
             let afterWake = delegate.work.today.spans.filter { $0.screenLock == true }
             precondition(afterWake.count == count + 1 && afterWake.last?.seconds == 60)
-            precondition(mini.clock.historyRing.rest == 370 && delegate.session.elapsed == 0)
+            precondition(mini.clock.readout?.text == "06:55" && delegate.session.elapsed == 0)
         }
 
         // Waking without a lock or new input must discard the earlier eligibility.

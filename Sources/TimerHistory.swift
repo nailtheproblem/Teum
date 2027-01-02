@@ -18,54 +18,33 @@ enum MiniTimerMode: String, CaseIterable {
     }
 }
 
-/// A rolling hour for the floating clock. Only state changes are kept, never
-/// app names or individual inputs. The movement clock owns all deadlines.
+/// Only the open interval can be revised when an idle gap becomes a break.
+/// Settled totals stay independent of report tracking and reminder deadlines.
 struct TimerHistory {
-    static let window: TimeInterval = 3600
-    enum Kind { case desk, idle, rest, inactive }
-
-    struct Arc: Equatable {
-        let kind: Kind
-        let start, end: Double   // Fractions of a turn clockwise from noon.
-    }
-
-    struct Ring: Equatable {
-        var arcs: [Arc] = []
-        var desk: TimeInterval = 0
-        var rest: TimeInterval = 0
-        var idle: TimeInterval = 0
-    }
-
-    // A new change inherits the totals at its start. This keeps the digits
-    // independent of ring eviction and makes backdated confirmation reversible.
+    private enum Kind { case desk, rest, inactive }
     private struct Totals {
         var desk: TimeInterval
         var rest: TimeInterval = 0
     }
-    private struct Change {
-        let start: TimeInterval
-        let kind: Kind
-        let before: Totals
-    }
-    private var changes: [Change] = []
-    private let initial: Totals
+    private var settled: Totals
+    private var kind: Kind
+    private var startedAt: TimeInterval = 0
     private var lastObservation: TimeInterval?
     private var manualEnd: TimeInterval?
     private var availableSince: TimeInterval = 0
     private var wasBlocked = false
-    var automaticRest: Bool { changes.last?.kind == .rest && manualEnd == nil }
+    var automaticRest: Bool { kind == .rest && manualEnd == nil }
 
     init(carriedDesk: TimeInterval = 0) {
-        initial = Totals(desk: carriedDesk)
-        if carriedDesk > 0 { mark(.desk, at: 0) }
+        settled = Totals(desk: carriedDesk)
+        kind = carriedDesk > 0 ? .desk : .inactive
     }
 
     private func totals(at time: TimeInterval) -> Totals {
-        guard let last = changes.last else { return initial }
-        var total = last.before
-        let duration = max(0, time - last.start)
-        switch last.kind {
-        case .desk, .idle: total.desk += duration
+        var total = settled
+        let duration = max(0, time - startedAt)
+        switch kind {
+        case .desk: total.desk += duration
         case .rest: total.rest += duration
         case .inactive: break
         }
@@ -92,7 +71,6 @@ struct TimerHistory {
             lastObservation = now
             wasBlocked = blocked
             manualEnd = session.restEnd
-            trim(at: now)
         }
 
         // A manual break may finish between two checks, or be ended early.
@@ -123,9 +101,8 @@ struct TimerHistory {
 
         // The same late sample may also contain the return.
         if let input = session.lastInput {
-            let since = max(availableSince, input)
-            mark(now - since >= session.idleLimit ? .idle : .desk, at: since)
-        } else if changes.last?.kind == .rest {
+            mark(.desk, at: max(availableSince, input))
+        } else if kind == .rest {
             if let inputAt, inputAt.isFinite, inputAt > previous, inputAt <= now {
                 mark(.inactive, at: inputAt)
             } else if session.phase == .outside {
@@ -136,37 +113,12 @@ struct TimerHistory {
         }
     }
 
-    private mutating func mark(_ kind: Kind, at start: TimeInterval) {
-        guard changes.last?.kind != kind else { return }
-        while let last = changes.last, last.start >= start { changes.removeLast() }
-        guard changes.last?.kind != kind, !changes.isEmpty || kind != .inactive else { return }
-        changes.append(Change(start: start, kind: kind, before: totals(at: start)))
-    }
-
-    private mutating func trim(at now: TimeInterval) {
-        let cutoff = now - Self.window
-        // The first change still describes the start of the visible hour.
-        var drop = max(0, changes.count - 256)
-        while drop + 1 < changes.count && changes[drop + 1].start <= cutoff { drop += 1 }
-        if drop > 0 { changes.removeFirst(drop) }
-    }
-
-    func ring(at now: TimeInterval) -> Ring {
-        var result = Ring()
-        guard let first = changes.first else { return result }
-        let origin = max(first.start, now - Self.window)
-        for i in changes.indices {
-            let change = changes[i]
-            guard change.kind != .inactive else { continue }
-            let start = max(change.start, origin)
-            let end = i + 1 < changes.count ? min(changes[i + 1].start, now) : now
-            guard end > start else { continue }
-            if change.kind == .desk { result.desk += end - start }
-            if change.kind == .rest { result.rest += end - start }
-            if change.kind == .idle { result.idle += end - start }
-            result.arcs.append(Arc(kind: change.kind, start: (start - origin) / Self.window,
-                                   end: (end - origin) / Self.window))
-        }
-        return result
+    private mutating func mark(_ next: Kind, at start: TimeInterval) {
+        guard kind != next else { return }
+        // Settle at the event boundary, even when the sample confirming it
+        // arrives later. Short input gaps stay in the open desk interval.
+        settled = totals(at: start)
+        kind = next
+        startedAt = start
     }
 }

@@ -560,8 +560,8 @@ import AppKit
         func snapshot(_ name: String, _ mode: MiniTimerMode, _ expected: String) throws {
             let readout = TimerReadout(session, at: session.time, history: history, mode: mode)
             precondition(readout.text == expected)
-            let ring = readout.phase == .resting ? TimerHistory.Ring() : history.ring(at: session.time)
-            timer.update(readout, ring: ring)
+            precondition(readout.fraction == TimerReadout(session, at: session.time).fraction)
+            timer.update(readout)
             precondition(timer.bounds.size == window.frame.size && window.frame.height == 26)
             precondition(window.frame.maxX == compact.maxX && window.frame.maxY == compact.maxY)
             if expected.count == 5 { precondition(window.frame == compact) }
@@ -571,19 +571,50 @@ import AppKit
                 let label = readout.phase == .resting ? localized("Break remaining", "남은 휴식 시간") : mode.title(.current)
                 let value = timer.accessibilityValue() as! String
                 precondition(value.hasPrefix(label + " " + expected))
-                if ring.rest == 600 || ring.idle == 600 {
-                    let duration = ring.rest == 600 ? localized("Break 10m", "휴식 10분") : localized("Idle 10m", "입력 공백 10분")
-                    let tip = timer.view(timer, stringForToolTip: 0, point: .zero, userData: nil)
-                    precondition(value.contains(duration) && tip.contains(duration))
-                }
+                let progress = localized("Reminder progress", "휴식 알림 진행도")
+                precondition(value.contains(progress) == (readout.phase != .resting))
+                if name == "handoff" { precondition(value.contains("42:44 / 45:00")) }
+                if name == "elapsed" { precondition(value.contains("07:00 / 45:00")) }
+                let tip = timer.view(timer, stringForToolTip: 0, point: .zero, userData: nil)
+                precondition(tip.contains(progress) == (readout.phase != .resting))
+                precondition(!tip.contains(localized("Last 60 minutes", "최근 60분")))
                 window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 window.displayIfNeeded()
                 let bitmap = timer.bitmapImageRepForCachingDisplay(in: timer.bounds)!
                 timer.cacheDisplay(in: timer.bounds, to: bitmap)
+                // Probe the rendered arc, not just its model. The previous view
+                // drew recent history even when the readout fraction was correct.
+                if name == "handoff" || name == "elapsed" {
+                    let scale = CGFloat(bitmap.pixelsWide) / timer.bounds.width
+                    func mint(_ x: CGFloat) -> Bool {
+                        let color = bitmap.colorAt(x: Int(x * scale), y: Int(13 * scale))!.usingColorSpace(.sRGB)!
+                        return color.greenComponent - color.redComponent > 0.25
+                    }
+                    let filled = name == "handoff"
+                    precondition(mint(8.5) == filled && mint(21.5) == filled,
+                                 "The outer dial follows the current reminder, including after an update")
+                }
+                if name == "elapsed" || name == "idle" {
+                    let scale = CGFloat(bitmap.pixelsWide) / timer.bounds.width
+                    for x in Int(7 * scale)..<Int(23 * scale) {
+                        for y in Int(5 * scale)..<Int(21 * scale) {
+                            let pixel = bitmap.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+                            precondition(pixel.redComponent - pixel.greenComponent < 0.08,
+                                         "The mini timer has no brown or tan history marks")
+                        }
+                    }
+                }
                 let path = ".build/mini-" + name + (dark ? "-dark" : "") + ".png"
                 try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
             }
         }
+        session.resumeAfterUpdate(seconds: 2508)
+        history = TimerHistory(carriedDesk: session.elapsed)
+        observe(0, 0)
+        observe(56, 56)
+        try snapshot("handoff", .elapsed, "42:44")
+        session = FocusSession()
+        history = TimerHistory()
         for t in stride(from: 0.0, through: 3000, by: 30) { observe(t, t) }
         let desk = (session, history)
         observe(3060, 3000)
@@ -636,8 +667,6 @@ import AppKit
         let timer = window.clock
         var session = FocusSession()
         session.advance(to: 0, selected: true, inputAt: 0)
-        var history = TimerHistory()
-        history.record(session, inputAt: 0, blocked: false)
         // Exercise both edges on each available display, including negative origins.
         for screen in NSScreen.screens {
             let area = screen.visibleFrame
@@ -648,7 +677,7 @@ import AppKit
                 for seconds in [5999, 6000, 6364, 888 * 60 + 58, 59999, 60000, 0] {
                     let now = Double(seconds)
                     let reading = TimerReadout(session, at: now)
-                    timer.update(reading, ring: history.ring(at: now))
+                    timer.update(reading)
                     precondition(area.contains(window.frame) && window.frame.minY == anchor.minY)
                     precondition(left ? window.frame.minX == anchor.minX : window.frame.maxX == anchor.maxX)
                     if seconds < 6000 { precondition(window.frame == anchor) }
@@ -670,7 +699,7 @@ import AppKit
         }
         let first = columns.first(where: hasDigit)!
         let last = columns.last(where: hasDigit)!
-        // The ring reaches 22.7 pt. Leave three clear points and a full trailing inset.
+        // The ring reaches 22.4 pt. Leave three clear points and a full trailing inset.
         let trailing = CGFloat(bitmap.pixelsWide - 1 - last) / scale
         precondition(CGFloat(first) / scale >= 26 && (6...13).contains(trailing),
                      "Unexpected digit spacing at \(text), \(scale)×")
@@ -689,9 +718,7 @@ import AppKit
         timer.setFrameOrigin(NSPoint(x: 252, y: 124))
         var session = FocusSession()
         session.advance(to: 0, selected: true, inputAt: 0)
-        var history = TimerHistory()
-        history.record(session, inputAt: 0, blocked: false)
-        timer.update(TimerReadout(session, at: session.goal), ring: history.ring(at: session.goal))
+        timer.update(TimerReadout(session, at: session.goal))
         container.addSubview(timer)
         container.addSubview(ReminderView(ReminderPrompt(minutes: 45), preview: false))
         window.displayIfNeeded()

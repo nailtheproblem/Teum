@@ -12,6 +12,7 @@ struct Tests {
     static func main() {
         testWorkHistory()
         testTimerHandoff()
+        testRingProgress()
         testMiniHistory()
         testWakeDuringBreak()
         testClockBoundaries()
@@ -355,6 +356,58 @@ struct Tests {
         check(!history.readFailed && !history.hasDays, "Clear damaged entries")
     }
 
+    static func testRingProgress() {
+        var session = FocusSession()
+        session.resumeAfterUpdate(seconds: 2508)
+        var history = TimerHistory(carriedDesk: session.elapsed)
+        func observe(_ now: Double, _ input: Double?) {
+            session.advance(to: now, selected: true, inputAt: input)
+            history.record(session, inputAt: input, blocked: false)
+        }
+        func verify(_ expected: Double, at now: Double, _ label: String) {
+            let menu = TimerReadout(session, at: now)
+            check(abs(menu.fraction - expected) < 0.000001, label)
+            for mode in MiniTimerMode.allCases {
+                let mini = TimerReadout(session, at: now, history: history, mode: mode)
+                check(mini.fraction == menu.fraction, "All mini timer modes match the menu: " + label)
+            }
+        }
+        observe(0, 0)
+        verify(2508.0 / 2700, at: 0, "Upgrade with no history")
+        observe(56, 56)
+        check(TimerReadout(session, at: 56, history: history, mode: .elapsed).text == "42:44", "Carried digits")
+        verify(2564.0 / 2700, at: 56, "42:44 after upgrade")
+        verify(2565.0 / 2700, at: 57.1, "Projected tick")
+        observe(192, 192)
+        verify(2700.0 / 3300, at: 192, "Follow-up after the first prompt")
+        observe(200, 200)
+        session.extendFocus()
+        verify(2708.0 / 3308, at: 200, "Extension from the click")
+        observe(260, 200)
+        verify(60.0 / 300, at: 260, "Possible idle break")
+        observe(500, 200)
+        verify(0, at: 500, "Confirmed break resets progress despite cumulative digits")
+        for time in stride(from: 800.0, through: 1220, by: 60) { observe(time, time) }
+        let elapsed = history.reading(.elapsed, session: session, at: 1220)
+        check(elapsed - history.reading(.desk, session: session, at: 1220) == 600,
+              "Elapsed time includes the ten-minute break")
+        for goal in [25, 30, 45, 50, 60, 90] {
+            session.goal = Double(goal * 60)
+            verify(420 / session.goal, at: 1220, "Seven minutes since the break")
+        }
+        session.setPaused(true)
+        observe(1220, nil)
+        observe(1380, nil)
+        verify(420 / session.goal, at: 1380, "Pause holds the ring")
+        session.beginRest()
+        observe(1380, nil)
+        verify(0.5, at: 1530, "Manual countdown")
+        verify(1, at: 1680, "End of countdown")
+        session.reset()
+        history = TimerHistory()
+        verify(0, at: 1680, "Reset")
+    }
+
     static func testMiniHistory() {
         var session = FocusSession()
         var history = TimerHistory()
@@ -363,7 +416,10 @@ struct Tests {
                             outsideApp: selected ? nil : "com.kakao.KakaoTalkMac", blocked: blocked)
             history.record(session, inputAt: input, blocked: blocked)
         }
-        func ring() -> TimerHistory.Ring { history.ring(at: session.time) }
+        func rest() -> TimeInterval {
+            history.reading(.elapsed, session: session, at: session.time)
+                - history.reading(.desk, session: session, at: session.time)
+        }
         func readings(_ expected: [Double], _ label: String) {
             let actual = MiniTimerMode.allCases.map { history.reading($0, session: session, at: session.time) }
             check(actual == expected, label + " \(actual)")
@@ -372,12 +428,12 @@ struct Tests {
         let before = session
         let previous = history
         observe(3060, 3000)
-        check(ring().idle == 60 && ring().rest == 0, "A provisional gap starts at the last actual input")
+        check(session.countdownEnd == 3300 && rest() == 0, "A provisional gap starts at the last actual input")
         observe(3299, 3000)
-        check(ring().idle == 299 && session.hasReminded, "Still provisional after 4:59")
+        check(rest() == 0 && session.hasReminded, "Still provisional after 4:59")
         readings([3299, 3299, 3299], "Keep provisional gaps as desk time")
         observe(3300, 3000)
-        check(ring().rest == 300 && ring().idle == 0 && session.elapsed == 0, "Confirm at 5:00 once")
+        check(rest() == 300 && history.automaticRest && session.elapsed == 0, "Confirm at 5:00 once")
         readings([3300, 3000, 0], "Reclassify once at the five-minute boundary")
         observe(3599, 3000)
         observe(3602, 3600)
@@ -386,20 +442,16 @@ struct Tests {
         observe(4025, 4025)
         readings([4025, 3425, 425], "Project all three displays from the same observations")
         check(session.elapsed == 425 && session.reminderAt == 2700, "A fresh 07:05 after a ten-minute break")
-        check(ring().arcs.map(\.kind) == [.desk, .rest, .desk], "Preserve the order across a full break")
-        check(ring().rest == 600 && ring().desk == 3000, "Ten of the last sixty minutes are brown")
-        check(abs((ring().arcs[1].end - ring().arcs[1].start) * 360 - 60) < 0.001, "Exactly 60 degrees")
-        check(abs(ring().arcs[1].end - 3175.0 / 3600) < 0.00001, "Use the input, not its observation time")
-        for t in stride(from: 4080.0, through: 6960, by: 60) { observe(t, t) }
-        check(ring().rest == 240, "Clip a partially visible break to the last hour")
-        for t in stride(from: 7020.0, through: 7200, by: 60) { observe(t, t) }
-        check(ring().rest == 0 && ring().arcs.count == 1, "Expired breaks leave the ring")
-        readings([7200, 6600, 3600], "Evicting the ring leaves cumulative readings intact")
+        check(rest() == 600, "Use the return input, not its observation time")
+        let mini = TimerReadout(session, at: 4025, history: history, mode: .elapsed)
+        check(mini.progressText == "07:05 / 45:00", "Only the current stretch fills the dial")
+        for t in stride(from: 4080.0, through: 7200, by: 60) { observe(t, t) }
+        readings([7200, 6600, 3600], "Keep totals across a full hour after returning")
 
         session = before
         history = previous
         observe(3602, 3600)
-        check(session.elapsed == 2 && ring().rest == 600, "Late confirmation and return in one sample")
+        check(session.elapsed == 2 && rest() == 600, "Late confirmation and return in one sample")
         readings([3602, 3002, 2], "End a delayed automatic break at the input")
         session = before
         history = previous
@@ -409,11 +461,11 @@ struct Tests {
         for t in stride(from: 3660.0, through: 4020, by: 60) { observe(t, t) }
         observe(4025, 4025)
         check(session.elapsed == 4025 && session.hasReminded, "Brief gaps do not restart the movement clock")
-        check(ring().idle == 600 && ring().rest == 0, "Observed shorter gaps do not claim a confirmed break")
+        check(rest() == 0 && !history.automaticRest, "Observed shorter gaps do not claim a confirmed break")
         readings([4025, 4025, 4025], "Do not subtract unconfirmed gaps")
         observe(4050, 4050, selected: false)
         observe(4100, 4100)
-        check(ring().idle == 600 && ring().rest == 0, "Active chat still counts as desk time")
+        check(rest() == 0 && !history.automaticRest, "Active chat still counts as desk time")
 
         session = FocusSession()
         history = TimerHistory()
@@ -423,11 +475,11 @@ struct Tests {
         observe(40, nil)
         session.setPaused(false)
         observe(100, 100)
-        check(ring().rest == 60, "End Break uses the actual length")
+        check(rest() == 60, "End Break uses the actual length")
         session.beginRest()
         observe(100, nil)
         observe(430, 425)
-        check(ring().rest == 360 && ring().desk == 45, "End a manual break at its deadline")
+        check(rest() == 360, "End a manual break at its deadline")
         readings([405, 45, 5], "Exclude waiting after the manual countdown")
         session.setPaused(true)
         observe(430, nil)
@@ -437,26 +489,26 @@ struct Tests {
         observe(565, 565)
         observe(570, nil, blocked: true)
         observe(1270, 1270)
-        check(ring().rest == 360 && ring().desk == 65, "Pauses and lock are untracked")
+        check(rest() == 360, "Pauses and lock are untracked")
         readings([425, 65, 0], "Exclude the full lock and pause")
         session.beginRest()
         observe(1270, nil)
         observe(1280, nil, blocked: true)
         observe(1910, 1910)
-        check(ring().rest == 370, "Do not count sleep during an explicit break")
+        check(rest() == 370, "Do not count sleep during an explicit break")
         observe(1920, 1920)
         observe(2220, 1920)
         observe(2280, 1920, selected: false)
         observe(2370, 2370)
-        check(ring().rest == 730, "An outside app stops an open automatic interval")
-        check(history.ring(at: 5970).rest == 0, "Display projections also age out old data")
+        check(rest() == 730, "An outside app stops an open automatic interval")
+        check(TimerReadout(session, at: 5970).fraction == 1, "Cap projected progress at a full turn")
 
         session = FocusSession()
         session.resumeAfterUpdate(seconds: 730)
         history = TimerHistory(carriedDesk: session.elapsed)
         observe(15, 15)
         readings([745, 745, 745], "An update carries desk time exactly once")
-        check(ring().desk == 15, "No invented history before launch")
+        check(rest() == 0, "An update never adds break time")
         session.beginRest()
         session.reset()
         check(session.restEnd == nil && session.countdownEnd == nil, "Reset clears a manual countdown")
@@ -471,8 +523,18 @@ struct Tests {
             session.setPaused(false)
             observe(t + 1, t + 1)
         }
-        readings([1000, 500, 0], "The transition cap never truncates cumulative totals")
-        check(ring().arcs.count <= 256 && ring().rest > 0, "Bound rapid manual breaks in memory")
+        readings([1000, 500, 0], "Rapid changes preserve cumulative totals")
+        check(rest() == 500, "Include each manual break once")
+
+        // Two late observations can confirm adjacent gaps. The old rolling
+        // dial discarded the totals at the start of the second gap.
+        session = FocusSession()
+        history = TimerHistory()
+        for t in stride(from: 0.0, through: 600, by: 60) { observe(t, t) }
+        observe(4800, 1200)
+        readings([4800, 4200, 3600], "The second gap is still provisional")
+        observe(4801, 4801)
+        readings([4801, 600, 0], "Long gaps preserve preceding desk time and confirmed breaks")
     }
 
     static func testWakeDuringBreak() {
@@ -495,8 +557,8 @@ struct Tests {
         observe(360, 60)
         check(session.automaticRestStart == 100 && history.automaticRest, "Clip a confirmed absence at wake")
         observe(400, 400)
-        let ring = history.ring(at: 400)
-        check(ring.desk == 80 && ring.rest == 300 && ring.idle == 0, "Exclude the lock from both totals")
+        check(history.reading(.desk, session: session, at: 400) == 80 &&
+              history.reading(.elapsed, session: session, at: 400) == 380, "Exclude standalone sleep from both totals")
         check(ledger.today.spans.map(\.seconds) == [80, 300], "Work and rest share the wake boundary")
         check(!history.automaticRest && session.elapsed == 0, "Return clears the break")
         session.beginRest()
@@ -505,7 +567,7 @@ struct Tests {
         observe(1100, 800)
         check(!session.started && session.elapsed == 0, "Ignore a locked input after the manual deadline")
         observe(1105, 1105)
-        check(session.elapsed == 0 && history.ring(at: 1105).rest == 315, "Fresh input starts after unlock")
+        check(session.elapsed == 0 && history.reading(.elapsed, session: session, at: 1105) == 395, "Fresh input starts after unlock")
     }
 
     static func testTimerHandoff() {
