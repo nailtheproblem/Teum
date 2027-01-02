@@ -43,7 +43,9 @@ Switching displays preserves the timer and the next reminder. The first two tota
 
 At 100 minutes the mini timer widens to leave space between the ring and the digits. It returns to its compact width for shorter readings and break countdowns.
 
-The ring shows progress towards the next reminder, just like the menu. Changing the digits leaves this ring unchanged. Seven minutes after a break, both rings show 7 of 45 minutes at the default goal, even if the digits show 67:00. Hover for the current stretch and target. During a countdown, both rings show how much of the five-minute break has passed.
+Both rings fill with mint as you approach your goal. At the default goal, the ring is full at 45:00. At 46:00, red starts covering the mint clockwise from the top. At 67:30, half the ring is red. From 90:00, it stays fully red. The red sweep takes the same time as the first lap for any goal. **10 More Minutes** reschedules the reminder without moving the ring back.
+
+Changing the digits leaves the ring unchanged. Seven minutes after a break, both rings show 7 of 45 minutes at the default goal, even if the digits show 67:00. Hover for the current stretch, target and time over the goal. During a countdown, both rings show how much of the five-minute break has passed.
 
 ## When you keep working
 

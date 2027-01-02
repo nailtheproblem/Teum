@@ -71,7 +71,9 @@ struct AppChecks {
         func checkProgress() {
             delegate.menuWillOpen(root)
             let header = root.items.first?.view as! SummaryView
-            precondition(header.fraction == mini.clock.readout?.fraction, "The menu and floating clock share progress")
+            precondition(header.readout?.fraction == mini.clock.readout?.fraction
+                         && header.readout?.overtimeFraction == mini.clock.readout?.overtimeFraction,
+                         "The menu and floating clock share both laps")
             delegate.menuDidClose(root)
         }
         precondition(mini.isVisible && !mini.canBecomeKey && !mini.canBecomeMain)
@@ -185,8 +187,12 @@ struct AppChecks {
         // independently exercise its own previous-session recommendation.
         front = "com.apple.finder"
         refresh()
+        checkProgress()
+        precondition(mini.clock.readout?.fraction == 1 && mini.clock.readout?.overtimeFraction == 0)
         for _ in 1...10 { time += 59; refresh() }
         precondition(banners().isEmpty)
+        checkProgress()
+        precondition(mini.clock.readout!.overtimeFraction > 0.2)
         time += delegate.session.reminderAt - delegate.session.elapsed - 0.15
         realStart = ProcessInfo.processInfo.systemUptime
         refresh()
@@ -198,6 +204,8 @@ struct AppChecks {
         precondition(banners().isEmpty && delegate.session.reminderAt == due)
         time = delegate.session.time
         realStart = nil
+        checkProgress()
+        precondition(mini.clock.readout!.overtimeFraction >= 600.0 / 2700)
         for _ in 1...9 { time += 60; refresh() }
         select(root, "Preview Reminder")
         choose("10 More Minutes")
@@ -210,6 +218,7 @@ struct AppChecks {
         front = selected[0]
         precondition(banners().isEmpty && delegate.session.phase == .resting)
         precondition(mini.clock.readout?.text == "05:00")
+        precondition(mini.clock.readout?.overtimeFraction == 0)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.15))
         precondition(mini.clock.readout?.text == "04:59")
         time += 301

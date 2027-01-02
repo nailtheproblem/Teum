@@ -364,12 +364,14 @@ struct Tests {
             session.advance(to: now, selected: true, inputAt: input)
             history.record(session, inputAt: input, blocked: false)
         }
-        func verify(_ expected: Double, at now: Double, _ label: String) {
+        func verify(_ expected: Double, at now: Double, _ label: String, red: Double = 0) {
             let menu = TimerReadout(session, at: now)
             check(abs(menu.fraction - expected) < 0.000001, label)
+            check(abs(menu.overtimeFraction - red) < 0.000001, "Overtime: " + label)
             for mode in MiniTimerMode.allCases {
                 let mini = TimerReadout(session, at: now, history: history, mode: mode)
-                check(mini.fraction == menu.fraction, "All mini timer modes match the menu: " + label)
+                check(mini.fraction == menu.fraction && mini.overtimeFraction == menu.overtimeFraction,
+                      "All mini timer modes match the menu: " + label)
             }
         }
         observe(0, 0)
@@ -379,10 +381,13 @@ struct Tests {
         verify(2564.0 / 2700, at: 56, "42:44 after upgrade")
         verify(2565.0 / 2700, at: 57.1, "Projected tick")
         observe(192, 192)
-        verify(2700.0 / 3300, at: 192, "Follow-up after the first prompt")
+        verify(1, at: 192, "The first prompt leaves a full mint ring")
         observe(200, 200)
         session.extendFocus()
-        verify(2708.0 / 3308, at: 200, "Extension from the click")
+        verify(1, at: 200, "Extension from the click")
+        verify(1, at: 251.999, "Hold mint through 45:59")
+        verify(1, at: 252, "First red minute at 46:00", red: 60.0 / 2700)
+        verify(1, at: 253, "Red advances each second", red: 61.0 / 2700)
         observe(260, 200)
         verify(60.0 / 300, at: 260, "Possible idle break")
         observe(500, 200)
@@ -406,6 +411,45 @@ struct Tests {
         session.reset()
         history = TimerHistory()
         verify(0, at: 1680, "Reset")
+
+        for minutes in [25, 30, 45, 50, 60, 90] {
+            let goal = Double(minutes * 60)
+            session = FocusSession()
+            session.goal = goal
+            session.resumeAfterUpdate(seconds: Int(goal) - 1)
+            history = TimerHistory(carriedDesk: session.elapsed)
+            observe(0, 0)
+            verify((goal - 1) / goal, at: 0, "Just before the goal")
+            observe(9, 9)
+            session.goal = goal == 2700 ? 1500 : 2700
+            session.extendFocus()
+            verify(1, at: 60, "A late reminder still uses the original goal")
+            verify(1, at: 61, "One minute over the configured goal", red: 60 / goal)
+            for t in stride(from: 61.0, through: goal + 1, by: 30) {
+                observe(t, t)
+                if t == goal / 2 + 1 { verify(1, at: t, "Half red after follow-ups", red: 0.5) }
+                if t == goal - 29 { verify(1, at: goal, "One second left", red: (goal - 1) / goal) }
+            }
+            verify(1, at: goal + 1, "Two laps complete", red: 1)
+            observe(goal + 61, goal + 61)
+            verify(1, at: goal + 61, "No third lap", red: 1)
+            session.reset()
+            check(session.stretchGoal == session.goal, "The next stretch picks up the new setting")
+            verify(0, at: goal + 61, "Clear overtime on reset")
+        }
+        session = FocusSession()
+        session.resumeAfterUpdate(seconds: 4050, followUpIn: 450)
+        history = TimerHistory(carriedDesk: session.elapsed)
+        observe(0, 0)
+        verify(1, at: 0, "Extended upgrade", red: 0.5)
+        observe(60, nil)
+        verify(0.2, at: 60, "No red during a provisional break")
+        observe(90, 90)
+        verify(1, at: 90, "Return from a short gap", red: 1440.0 / 2700)
+        session.setPaused(true)
+        verify(1, at: 300, "Pause freezes red", red: 1440.0 / 2700)
+        session.beginRest()
+        verify(0, at: 90, "A manual break clears red")
     }
 
     static func testMiniHistory() {

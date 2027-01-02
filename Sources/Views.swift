@@ -25,7 +25,7 @@ final class SummaryView: NSView {
     private let target = label(13, .medium, secondary: true)
     private let detail = label(12, .regular, secondary: true)
     private let glyph = NSImageView()
-    private(set) var fraction = 0.0
+    private(set) var readout: TimerReadout?
     private var color = jade
 
     init() {
@@ -51,7 +51,7 @@ final class SummaryView: NSView {
         if resting { target.stringValue = localized("left", "남음") }
         else if session.hasReminded { target.stringValue = localized("Extended", "연장 중") }
         else { target.stringValue = "/  \(Int(session.goal / 60))" + localized(" min", "분") }
-        fraction = readout.fraction
+        self.readout = readout
         color = resting ? .systemOrange : jade
         let icon: NSImage?
         switch readout.phase {
@@ -80,25 +80,18 @@ final class SummaryView: NSView {
         }
         glyph.image = icon
         glyph.contentTintColor = resting ? nil : color
-        setAccessibilityLabel([clock, target, detail].map(\.stringValue).joined(separator: " "))
+        let labels = [clock.stringValue, target.stringValue, readout.overtimeText, detail.stringValue]
+        setAccessibilityLabel(labels.compactMap { $0 }.joined(separator: " "))
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let center = NSPoint(x: 42, y: 41)
         let ring = NSBezierPath(ovalIn: NSRect(x: 17, y: 16, width: 50, height: 50))
         ring.lineWidth = 4
         color.withAlphaComponent(0.16).setStroke()
         ring.stroke()
-        if fraction > 0 {
-            let arc = NSBezierPath()
-            arc.appendArc(withCenter: center, radius: 25, startAngle: 90,
-                          endAngle: 90 - 360 * fraction, clockwise: true)
-            arc.lineWidth = 4
-            arc.lineCapStyle = .round
-            color.setStroke()
-            arc.stroke()
-        }
+        ring.lineCapStyle = .round
+        readout?.drawProgress(on: ring, color: color)
     }
 }
 

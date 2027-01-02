@@ -550,6 +550,9 @@ import AppKit
         defer { AppLanguage.current = language }
         let window = MiniTimerPanel(menu: NSMenu())
         let timer = window.clock
+        let summary = SummaryView()
+        let panel = NSPanel(contentRect: summary.bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        panel.contentView = summary
         let compact = window.frame
         var session = FocusSession()
         var history = TimerHistory()
@@ -560,7 +563,6 @@ import AppKit
         func snapshot(_ name: String, _ mode: MiniTimerMode, _ expected: String) throws {
             let readout = TimerReadout(session, at: session.time, history: history, mode: mode)
             precondition(readout.text == expected)
-            precondition(readout.fraction == TimerReadout(session, at: session.time).fraction)
             timer.update(readout)
             precondition(timer.bounds.size == window.frame.size && window.frame.height == 26)
             precondition(window.frame.maxX == compact.maxX && window.frame.maxY == compact.maxY)
@@ -571,7 +573,7 @@ import AppKit
                 let label = readout.phase == .resting ? localized("Break remaining", "남은 휴식 시간") : mode.title(.current)
                 let value = timer.accessibilityValue() as! String
                 precondition(value.hasPrefix(label + " " + expected))
-                let progress = localized("Reminder progress", "휴식 알림 진행도")
+                let progress = localized("Goal progress", "목표 진행도")
                 precondition(value.contains(progress) == (readout.phase != .resting))
                 if name == "handoff" { precondition(value.contains("42:44 / 45:00")) }
                 if name == "elapsed" { precondition(value.contains("07:00 / 45:00")) }
@@ -579,6 +581,15 @@ import AppKit
                 precondition(tip.contains(progress) == (readout.phase != .resting))
                 precondition(!tip.contains(localized("Last 60 minutes", "최근 60분")))
                 window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                panel.appearance = window.appearance
+                summary.update(session, app: "Test Editor", hasApps: true)
+                precondition(summary.readout?.fraction == readout.fraction &&
+                             summary.readout?.overtimeFraction == readout.overtimeFraction)
+                let over = localized("over goal", "초과")
+                for text in [tip, value, summary.accessibilityLabel()!] {
+                    precondition(text.contains(over) == (readout.overtimeFraction > 0))
+                    if name == "red-start" { precondition(text.contains(localized("1m over goal", "1분 초과"))) }
+                }
                 window.displayIfNeeded()
                 let bitmap = timer.bitmapImageRepForCachingDisplay(in: timer.bounds)!
                 timer.cacheDisplay(in: timer.bounds, to: bitmap)
@@ -594,7 +605,7 @@ import AppKit
                     precondition(mint(8.5) == filled && mint(21.5) == filled,
                                  "The outer dial follows the current reminder, including after an update")
                 }
-                if name == "elapsed" || name == "idle" {
+                if name == "elapsed" || name == "handoff" || name == "goal-59" {
                     let scale = CGFloat(bitmap.pixelsWide) / timer.bounds.width
                     for x in Int(7 * scale)..<Int(23 * scale) {
                         for y in Int(5 * scale)..<Int(21 * scale) {
@@ -604,8 +615,27 @@ import AppKit
                         }
                     }
                 }
-                let path = ".build/mini-" + name + (dark ? "-dark" : "") + ".png"
-                try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+                let suffix = name + (dark ? "-dark" : "") + ".png"
+                try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/mini-" + suffix))
+                if name.hasPrefix("goal") || name.hasPrefix("red-") {
+                    panel.displayIfNeeded()
+                    let header = summary.bitmapImageRepForCachingDisplay(in: summary.bounds)!
+                    summary.cacheDisplay(in: summary.bounds, to: header)
+                    try header.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/menu-" + suffix))
+                    func checkDial(_ image: NSBitmapImageRep, width: CGFloat, x: CGFloat, y: CGFloat, radius: CGFloat) {
+                        let scale = CGFloat(image.pixelsWide) / width
+                        func checkColor(_ dx: CGFloat, _ dy: CGFloat, red: Bool) {
+                            let pixel = image.colorAt(x: Int((x + dx) * scale), y: Int((y + dy) * scale))!.usingColorSpace(.sRGB)!
+                            let difference = pixel.redComponent - pixel.greenComponent
+                            precondition(red ? difference > 0.12 : difference < -0.12, "Unexpected ring colour at \(dx), \(dy) for \(name)")
+                        }
+                        checkColor(0, -radius, red: name.hasPrefix("red-"))
+                        checkColor(radius, 0, red: name == "red-half" || name == "red-full")
+                        checkColor(-radius, 0, red: name == "red-full")
+                    }
+                    checkDial(bitmap, width: timer.bounds.width, x: 15, y: 13, radius: 6.5)
+                    checkDial(header, width: summary.bounds.width, x: 42, y: 41, radius: 25)
+                }
             }
         }
         session.resumeAfterUpdate(seconds: 2508)
@@ -613,6 +643,20 @@ import AppKit
         observe(0, 0)
         observe(56, 56)
         try snapshot("handoff", .elapsed, "42:44")
+        for t in stride(from: 72.0, through: 2892, by: 30) {
+            if t == 252 {
+                observe(251, 251)
+                try snapshot("goal-59", .current, "45:59")
+            }
+            observe(t, t)
+            switch t {
+            case 192: try snapshot("goal", .current, "45:00")
+            case 252: try snapshot("red-start", .current, "46:00")
+            case 1542: try snapshot("red-half", .current, "67:30")
+            case 2892: try snapshot("red-full", .current, "90:00")
+            default: break
+            }
+        }
         session = FocusSession()
         history = TimerHistory()
         for t in stride(from: 0.0, through: 3000, by: 30) { observe(t, t) }
@@ -691,11 +735,14 @@ import AppKit
         let bitmap = timer.bitmapImageRepForCachingDisplay(in: timer.bounds)!
         timer.cacheDisplay(in: timer.bounds, to: bitmap)
         let scale = CGFloat(bitmap.pixelsWide) / timer.bounds.width
-        // Find the white digits in the centre band, excluding the pill's border.
+        // White digits are bright in all three channels. The red ring is bright in one.
         let columns = Int(2 * scale)..<(bitmap.pixelsWide - Int(2 * scale))
         let rows = Int(7 * scale)..<Int(19 * scale)
         func hasDigit(_ x: Int) -> Bool {
-            rows.contains { y in bitmap.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!.redComponent > 0.7 }
+            rows.contains { y in
+                let pixel = bitmap.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+                return min(pixel.redComponent, pixel.greenComponent, pixel.blueComponent) > 0.7
+            }
         }
         let first = columns.first(where: hasDigit)!
         let last = columns.last(where: hasDigit)!

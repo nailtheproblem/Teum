@@ -26,7 +26,9 @@ The reminders use conversational Korean and English. A person who closes a banne
 
 While the mini timer counts a possible idle break, hold any follow-up. Resume prompting only if the person returns before five minutes. A full break or reset starts the next sequence gently.
 
-The floating timer includes breaks by default. After 50 minutes at the desk, a ten-minute break and seven more minutes at the desk, it reads 67:00. Settings can show 57:00 of cumulative desk time or 07:00 since the break. With a 45-minute goal, both the menu and the mini timer show seven minutes of progress towards 45 in every mode. The mini timer has a single progress ring. The Work Report shows the detailed break history.
+The menu and floating timer fill with mint up to the original goal. At 46 minutes on a 45-minute goal, red starts covering the mint clockwise from the top. At 90 minutes the ring stays red until the stretch ends. Asking for ten more minutes moves the next reminder without restarting the ring.
+
+The floating timer includes breaks by default. After 50 minutes at the desk, a ten-minute break and seven more minutes at the desk, it reads 67:00. Settings can show 57:00 of cumulative desk time or 07:00 since the break. With a 45-minute goal, both rings show seven minutes of progress towards 45 in every mode. The Work Report shows the detailed break history.
 
 The timer widens as minutes reach three or more digits, keeping the time readable beside the ring. It returns to its compact size for a short reading or a break countdown.
 

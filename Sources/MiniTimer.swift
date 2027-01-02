@@ -1,5 +1,31 @@
 import AppKit
 
+extension TimerReadout {
+    /// Both clocks paint the same two laps on the track they already drew.
+    func drawProgress(on ring: NSBezierPath, color: NSColor) {
+        let red = overtimeFraction
+        func stroke(from start: Double, to end: Double, _ ink: NSColor) {
+            guard end > start else { return }
+            ink.setStroke()
+            if end - start == 1 {
+                ring.stroke()
+                return
+            }
+            let bounds = ring.bounds
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: NSPoint(x: bounds.midX, y: bounds.midY), radius: bounds.width / 2,
+                          startAngle: 90 - 360 * start, endAngle: 90 - 360 * end, clockwise: true)
+            arc.lineWidth = ring.lineWidth
+            arc.lineCapStyle = red > 0 ? .butt : ring.lineCapStyle
+            arc.stroke()
+        }
+        // Leave the covered part out of the mint stroke. Painting its edge
+        // twice makes the red half thicker on small, antialiased dials.
+        stroke(from: red, to: fraction, color)
+        stroke(from: 0, to: red, .systemRed)
+    }
+}
+
 final class MiniTimerView: NSView, NSViewToolTipOwner {
     static let size = NSSize(width: 72, height: 26)
     private static let mint = NSColor(srgbRed: 0.35, green: 0.91, blue: 0.76, alpha: 1)
@@ -59,7 +85,8 @@ final class MiniTimerView: NSView, NSViewToolTipOwner {
 
     private var progressLabel: String {
         guard let readout, readout.phase != .resting else { return "" }
-        return localized("Reminder progress", "휴식 알림 진행도") + " · " + readout.progressText
+        let progress = localized("Goal progress", "목표 진행도") + " · " + readout.progressText
+        return [progress, readout.overtimeText].compactMap { $0 }.joined(separator: " · ")
     }
 
     func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag,
@@ -91,14 +118,8 @@ final class MiniTimerView: NSView, NSViewToolTipOwner {
         ring.lineWidth = 1.6
         NSColor.white.withAlphaComponent(0.25).setStroke()
         ring.stroke()
-        if value.fraction > 0 {
-            let arc = NSBezierPath()
-            arc.appendArc(withCenter: NSPoint(x: 15, y: 13), radius: 6.5, startAngle: 90,
-                          endAngle: 90 - 360 * value.fraction, clockwise: true)
-            arc.lineWidth = 1.8
-            accent.setStroke()
-            arc.stroke()
-        }
+        ring.lineWidth = 1.8
+        value.drawProgress(on: ring, color: accent)
         let hands = NSBezierPath()
         hands.lineWidth = 1.4
         hands.lineCapStyle = .round

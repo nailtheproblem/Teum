@@ -31,6 +31,7 @@ struct FocusSession {
     private(set) var lockBreakStart: TimeInterval?
     private struct FollowUp {
         let prompt: ReminderPrompt
+        let originalGoal: TimeInterval
         var due: TimeInterval
         var response: ReminderPrompt.Response = .unanswered
     }
@@ -47,6 +48,8 @@ struct FocusSession {
         guard selectedFront, phase == .measuring, let lastInput, lastInput >= lastWake else { return nil }
         return lastInput + idleLimit
     }
+    // Extensions move the reminder. A goal edited after it first rang applies next stretch.
+    var stretchGoal: TimeInterval { followUp?.originalGoal ?? goal }
     var reminderAt: TimeInterval { followUp?.due ?? goal }
     var reminderPrompt: ReminderPrompt? { followUp?.prompt }
     var hasReminded: Bool { followUp != nil }
@@ -69,7 +72,7 @@ struct FocusSession {
                 prompt = prompt.next(at: prompt.minutes, after: .unanswered)
                 boundary += Self.extensionLength
             }
-            followUp = FollowUp(prompt: prompt, due: due)
+            followUp = FollowUp(prompt: prompt, originalGoal: goal, due: due)
         } else if carried >= goal {
             return
         }
@@ -173,7 +176,7 @@ struct FocusSession {
         let minutes = Int((elapsed + 0.000_001) / 60)
         let prompt = followUp.map { $0.prompt.next(at: minutes, after: $0.response) }
             ?? ReminderPrompt(minutes: minutes, session: generation)
-        followUp = FollowUp(prompt: prompt, due: elapsed + Self.extensionLength)
+        followUp = FollowUp(prompt: prompt, originalGoal: stretchGoal, due: elapsed + Self.extensionLength)
         return true
     }
 
