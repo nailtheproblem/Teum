@@ -39,7 +39,7 @@ Choose **Settings… → Mini timer** to change the digits. After 50 minutes at 
 | Total desk time | 57:00 | All stretches at the desk, including brief gaps in input |
 | Since last break | 07:00 | The current stretch used for movement reminders |
 
-Switching displays preserves the timer and the next reminder. The first two totals start over when you reset the timer or relaunch Teum. They exclude pauses, sleep, screen lock and waits for a new session. A break countdown temporarily takes over the display in every mode.
+Switching displays preserves the timer and the next reminder. The first two totals start over when you reset the timer or relaunch Teum. Both exclude pauses, sleep on its own, locks over two hours and waits for a new session. Only elapsed time includes shorter screen lock breaks. A break countdown temporarily takes over the display in every mode.
 
 The clock ring reads clockwise from the top. One turn covers the last 60 minutes. Mint marks activity, brown marks manual and confirmed automatic breaks, and pale tan marks observed input gaps that have yet to qualify as a break. Grey indicates untracked time. A 10-minute break fills one sixth of the ring. Hover for the durations, or open the menu to check progress towards the next reminder. The ring works with work tracking off and stays in memory only.
 
@@ -61,7 +61,11 @@ See the four stages after choosing **10 More Minutes** in [English](images/remin
 
 **Desk time** continues across app switches, including time outside the selected apps. Brief gaps in input count toward the next reminder. After five minutes without input, the session ends. Following a reminder, the mini timer can show a provisional break countdown. Resuming before five minutes keeps the previous session.
 
-**Work time** counts only selected foreground apps up to the idle threshold. When a full five-minute idle break is confirmed, Teum reclassifies the provisional work after the last input as a break. Sleep, lock and manual pauses are excluded. A lock or sleep closes the preceding interval. Work credit resumes on fresh input after wake. Teum does not distinguish websites within a browser.
+**Work time** counts only selected foreground apps up to the idle threshold. When a full five-minute idle break is confirmed, Teum reclassifies the provisional work after the last input as a break. Locking the screen, sleeping or pausing closes the work interval. Work credit resumes on fresh input in a selected app. Teum does not distinguish websites within a browser.
+
+**Screen lock breaks** count from lock to unlock, even for a trip away of less than five minutes. If you lock during a session or break for up to two hours, **Sessions** shows the whole interval. The ring shows the part within the last hour in brown. Sleep during the lock counts once, and a manual break keeps its original deadline. A longer lock adds nothing. The next movement reminder starts counting from fresh activity.
+
+Teum needs to observe both the lock and the unlock while running. It leaves earlier gaps in the record as they were. A lock while the timer is paused or before the first session adds no break.
 
 **Interruptions** count time spent outside work apps during a session. Visits shorter than a second are ignored. Teum separately totals KakaoTalk, other messaging apps and other apps. It cannot tell whether a message was read. Work and interruption totals need not add up to desk time because their idle rules differ.
 
@@ -71,9 +75,10 @@ Open **Work Report…** from either menu. Click the date to open the calendar. A
 
 Drag an edge or corner to resize the window. Closing it saves the size. The report is a snapshot. Refresh with ⌘R or the circular arrow in the upper-right corner. Refreshing keeps the date and hour selected.
 
-- **Hourly activity** shows work in green and breaks in orange. Hover for durations. Click an hour or drag across the chart. Use the left and right arrow keys, the arrows beside **Hourly activity** or a horizontal two-finger scroll over the chart to move by hour. From the full day, the right arrow starts at the first recorded hour and the left starts at the last. Click the same hour or press Esc to return to the full day.
+- **Activity timeline** shows the full day on the upper strip. The lower strip expands the first through last hours with recorded activity. Green marks work, orange marks breaks and grey marks untracked time. Hatching marks incomplete timing details. Hover over a segment for its times and duration.
+- Click or drag on the upper strip to expand a single hour across the lower strip. Use the arrow keys, the arrows beside **Activity timeline** or a horizontal two-finger scroll to move by hour. From the full day, the right arrow starts at the first recorded hour and the left starts at the last. Click the selected hour again or press Esc to return to the full day.
 - **Apps** and **Tasks** rank each entry by its share of work time, excluding breaks. In the main menu, **Current Task → New Task…** starts a named task. Pick **Unassigned** to stop attributing time to it.
-- **Timeline** shows individual work and break intervals. Click a segment of the strip to reveal its row. When filtering an hour, overlapping intervals retain their complete start and end times. A work interval can span app switches, so its credited time can be shorter than its wall-clock duration.
+- **Sessions** lists individual work and break intervals. Click a segment of the lower strip to reveal its row. A screen lock has a separate **Screen lock break** label. When filtering an hour, overlapping intervals retain their complete start and end times. A work interval can span app switches, so its credited time can be shorter than its wall-clock duration.
 
 Each day keeps its own totals and the 192 most recent intervals. Older data without reliable timestamps contributes to daily totals only. At local midnight a new day starts with no current task. The desk timer continues across midnight. A session that crosses midnight is split between the two reports.
 

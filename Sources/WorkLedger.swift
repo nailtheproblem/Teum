@@ -20,6 +20,8 @@ struct WorkLedger {
         var end: Date
         var seconds: TimeInterval
         let task: String?
+        // Optional so old checkpoints and clients keep the automatic break kind.
+        var screenLock: Bool?
     }
 
     struct Day: Codable, Equatable {
@@ -79,7 +81,8 @@ struct WorkLedger {
             if buckets == nil { buckets = hours }
             Self.split(span, offset: span.start.timeIntervalSince(start), app: app, into: &buckets!)
             if continuing, let index = history?.indices.last, let last = history?[index],
-               last.kind == span.kind, last.task == span.task, span.end >= last.end {
+               last.kind == span.kind, last.screenLock == span.screenLock,
+               last.task == span.task, span.end >= last.end {
                 history?[index].end = span.end
                 history?[index].seconds += span.seconds
             } else {
@@ -236,6 +239,9 @@ struct WorkLedger {
         if let manualEnd, !wasBlocked {
             append(.manual, prior, min(manualEnd, until), now, date)
         }
+        if let start = session.lockBreakStart, wasBlocked {
+            append(.automatic, max(prior, start), until, now, date, screenLock: true)
+        }
         if generation != session.generation && confirmed == nil {
             separate(at: now)
         }
@@ -285,12 +291,12 @@ struct WorkLedger {
     }
 
     private mutating func append(_ kind: Span.Kind, _ start: TimeInterval, _ end: TimeInterval,
-                                 _ now: TimeInterval, _ date: Date, app: String? = nil) {
+                                 _ now: TimeInterval, _ date: Date, app: String? = nil, screenLock: Bool? = nil) {
         guard end > start else { return }
         let wallStart = max(today.start, date.addingTimeInterval(start - now))
         today.append(Span(kind: kind, start: wallStart,
                           end: max(wallStart, date.addingTimeInterval(end - now)), seconds: end - start,
-                          task: kind == .work ? today.task : nil), continuing: canJoin, app: app)
+                          task: kind == .work ? today.task : nil, screenLock: screenLock), continuing: canJoin, app: app)
         canJoin = true
         dirty = true
     }

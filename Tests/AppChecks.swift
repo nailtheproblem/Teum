@@ -48,6 +48,11 @@ struct AppChecks {
         let history = WorkHistory(directory: directory.appendingPathComponent("History"))
         let delegate = TeumApp(defaults: prefs, activity: feed, focusShortcut: shortcut, history: history)
         delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        // This test drives every foreground change through the synthetic feed.
+        // Real app switches can otherwise trigger an extra input read mid-tick.
+        NSWorkspace.shared.notificationCenter.removeObserver(
+            delegate, name: NSWorkspace.didActivateApplicationNotification, object: nil
+        )
         precondition(delegate.settings == nil, "A saved selection skips onboarding")
         let root = delegate.menu
         func refresh() { delegate.menuNeedsUpdate(root) }
@@ -421,7 +426,8 @@ struct AppChecks {
         let beforeIdleTick = reads
         realStart = ProcessInfo.processInfo.systemUptime
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 1.35))
-        precondition(mini.clock.readout?.text == "06:31" && reads == beforeIdleTick)
+        precondition(mini.clock.readout?.text == "06:31", "Elapsed time advances during an automatic break")
+        precondition(reads == beforeIdleTick, "A display tick must not sample input")
         realStart = nil
         idle = 598
         time += 298
@@ -436,6 +442,68 @@ struct AppChecks {
         time += 30
         refresh()
         precondition(reads == outsideReads && mini.clock.readout?.text == "11:30")
+
+        // Deliver events only to the test delegate. Never lock the user's screen.
+        func event(_ name: Notification.Name) { delegate.workspaceChanged(Notification(name: name)) }
+        let lock = Notification.Name("com.apple.screenIsLocked")
+        let unlock = Notification.Name("com.apple.screenIsUnlocked")
+        event(lock)
+        time += 40
+        event(unlock)
+        precondition(mini.clock.readout?.text == "11:30", "No break before a new session")
+        front = selected[0]
+        idle = 0
+        select(root, "Reset Timer")
+        time += 30
+        event(lock)
+        time += 90
+        event(unlock)
+        precondition(mini.clock.readout?.text == "02:00" && mini.clock.historyRing.rest == 90)
+        precondition(prefs.data(forKey: "todayWork") == nil, "The ring also works with logging off")
+
+        refresh()
+        let offMenu = root.items.first { $0.title == "Work Tracking Off" }!.submenu!
+        select(offMenu, "Track Work Time")
+        select(root, "Reset Timer")
+        time += 45
+        refresh()
+        select(root, "Work Report…")
+        let open = delegate.workReport!
+        let beforeLock = delegate.work.today.total
+        let inputReads = reads
+        event(lock)
+        precondition(!mini.isVisible)
+        time += 5
+        event(lock)
+        time += 5
+        event(NSWorkspace.screensDidSleepNotification)
+        time += 10
+        event(NSWorkspace.willSleepNotification)
+        time += 100
+        event(NSWorkspace.didWakeNotification)
+        time += 55
+        event(NSWorkspace.screensDidWakeNotification)
+        precondition(reads == inputReads && !mini.isVisible)
+        time += 5
+        event(unlock)
+        event(unlock)
+        precondition(mini.isVisible && mini.clock.readout?.text == "03:45" && mini.clock.historyRing.rest == 180)
+        precondition(delegate.work.today.total == beforeLock && delegate.session.elapsed == 0)
+        let locks = delegate.work.today.spans.filter { $0.screenLock == true }
+        precondition(locks.count == 1 && locks[0].seconds == 180)
+        let saved = try! JSONDecoder().decode(WorkLedger.Day.self, from: prefs.data(forKey: "todayWork")!)
+        precondition(saved == delegate.work.today && delegate.workReport === open)
+        func reportLabels(in view: NSView) -> [String] {
+            if let label = view as? NSTextField { return [label.stringValue] }
+            return view.subviews.flatMap { reportLabels(in: $0) }
+        }
+        precondition(reportLabels(in: open.contentView!).contains("3m"), "Unlock updates the open report")
+        open.close()
+        select(root, "Pause Timer")
+        event(lock)
+        time += 300
+        event(unlock)
+        precondition(delegate.work.today == saved && mini.clock.historyRing.rest == 180)
         let display = CGRect(x: 360, y: -900, width: 1440, height: 900)
         let banner = CGRect(x: 1420, y: -850, width: 360, height: 80)
         precondition(BannerWindows.matches(banner, layer: 23, on: display))

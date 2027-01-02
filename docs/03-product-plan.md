@@ -30,7 +30,11 @@ The floating timer includes breaks by default. After 50 minutes at the desk, a t
 
 The timer widens as minutes reach three or more digits, keeping the time readable beside the ring. It returns to its compact size for a short reading or a break countdown.
 
-The timer stays independent of work logging. Lock and sleep close the current interval. A screen waking on its own cannot grant fresh work credit.
+The timer stays independent of work logging. Locking the screen during work for up to two hours counts as a break, even for a brief trip away. Longer locks and standalone sleep stay outside the totals. A screen waking on its own cannot grant fresh work credit.
+
+## Work report
+
+Follow work and breaks from left to right at the times they occurred. Select an hour to inspect short breaks and the corresponding apps, tasks and sessions. Screen lock breaks appear in the session list with their start, end and duration. Untracked time keeps its place on the timeline.
 
 ## Boundaries
 

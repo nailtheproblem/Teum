@@ -8,7 +8,9 @@ func clock(_ date: Date, seconds: Bool = false) -> String {
     return seconds ? text + String(format: ":%02d", c.second!) : text
 }
 
-private extension Span {
+extension WorkLedger.Span {
+    var includesGaps: Bool { kind == .work && end.timeIntervalSince(start) - seconds >= 1 }
+
     var range: String {
         let precise = seconds < 60
         return clock(start, seconds: precise) + " – " + clock(end, seconds: precise)
@@ -16,7 +18,8 @@ private extension Span {
     var name: String {
         switch kind {
         case .manual: return localized("Break", "휴식")
-        case .automatic: return localized("Automatic break", "자동 휴식")
+        case .automatic:
+            return screenLock == true ? localized("Screen lock break", "화면 잠금 휴식") : localized("Automatic break", "자동 휴식")
         case .work: return task ?? localized("Work", "업무")
         }
     }
@@ -60,63 +63,6 @@ private class ReportCanvas: NSView {
         image.image = icon.image
         image.setAccessibilityElement(false)
         addSubview(image)
-    }
-}
-
-private final class FlowBar: NSView, NSViewToolTipOwner {
-    var spans = [Span]()
-    var select: ((Int) -> Void)?
-    private var regions = [NSRect]()
-
-    func configure(_ spans: [Span]) {
-        self.spans = spans
-        setAccessibilityElement(true)
-        setAccessibilityRole(.image)
-        setAccessibilityLabel(localized("Work and breaks in chronological order", "시간순 업무 및 휴식 기록"))
-        updateRegions()
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        updateRegions()
-    }
-
-    private func updateRegions() {
-        removeAllToolTips()
-        if !spans.isEmpty { addToolTip(bounds, owner: self, userData: nil) }
-        regions.removeAll(keepingCapacity: true)
-        needsDisplay = true
-        let total = spans.reduce(0) { $0 + $1.seconds }
-        var elapsed = 0.0
-        for span in spans where total > 0 {
-            let rect = NSRect(x: bounds.width * elapsed / total, y: 0,
-                              width: bounds.width * span.seconds / total, height: bounds.height)
-            regions.append(rect)
-            elapsed += span.seconds
-        }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        for (index, rect) in regions.enumerated() {
-            let gap = min(1.4, rect.width / 8)
-            let body = rect.insetBy(dx: gap, dy: 0)
-            spans[index].color.withAlphaComponent(0.84).setFill()
-            NSBezierPath(roundedRect: body, xRadius: min(body.width / 2, 4), yRadius: 4).fill()
-        }
-    }
-
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
-
-    override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        if let index = regions.firstIndex(where: { $0.contains(point) }) { select?(index) }
-    }
-
-    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag,
-                       point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
-        guard let index = regions.firstIndex(where: { $0.contains(point) }) else { return "" }
-        let span = spans[index]
-        return "\(span.range)  ·  \(span.name)  ·  \(durationText(span.seconds))"
     }
 }
 
@@ -229,7 +175,7 @@ private final class ReportPage: ReportCanvas {
         }
         let start = header + summaryHeight
         if let chart {
-            let chartHeight = min(320, max(132, round(194 + (height - 796) * 0.42)))
+            let chartHeight = min(178, max(126, round(162 + (height - 796) * 0.14)))
             chart.frame = .init(x: 34, y: start, width: width - 68, height: chartHeight)
             separator.frame = .init(x: 34, y: chart.frame.maxY + 12, width: width - 68, height: 1)
             let top = chart.frame.maxY + 26
@@ -390,7 +336,7 @@ private final class ReportPage: ReportCanvas {
     private var spans: [Span] = []
     private var reverse = false
     private let details = ReportCanvas()
-    let sections = NSSegmentedControl(labels: [localized("Apps", "앱"), localized("Tasks", "작업"), localized("Timeline", "타임라인")],
+    let sections = NSSegmentedControl(labels: [localized("Apps", "앱"), localized("Tasks", "작업"), localized("Sessions", "세션")],
                                      trackingMode: .selectOne, target: nil, action: nil)
 
     @objc private func changeSection() {
@@ -405,6 +351,7 @@ private final class ReportPage: ReportCanvas {
         scroll.documentView = nil
         let selected = chart?.selection
         let history = sections.selectedSegment == 2
+        chart?.onInspect = nil
         let byTask = sections.selectedSegment == 1
         let width = details.bounds.width
         let right = width - (history ? 129 : 34)
@@ -433,6 +380,9 @@ private final class ReportPage: ReportCanvas {
             let missing = durationText(data.missing)
             footer = localized("\(missing) without timestamps is included only in the daily total.",
                                "시간 정보가 없는 \(missing)은 하루 합계에만 포함됩니다.")
+        } else if !data.partialHours.isEmpty || spans.contains(where: \.includesGaps) {
+            footer = localized("Hatching marks intervals with incomplete timing details.",
+                               "빗금은 세부 시각 정보가 불완전한 구간입니다.")
         } else if isToday && byTask && hour.work > 0 && hour.tasks.isEmpty {
             footer = localized("Choose Current Task from the menu to start tracking tasks.", "메뉴에서 ‘현재 작업’을 선택하면 작업별 기록이 시작됩니다.")
         } else {
@@ -440,15 +390,14 @@ private final class ReportPage: ReportCanvas {
                 ? localized("Select an hour to see its breakdown.", "시간대를 선택하면 상세 내역이 표시됩니다.")
                 : localized("Select the same hour or press Esc to show the full day.", "같은 시간대를 다시 선택하거나 Esc 키를 누르면 하루 전체가 표시됩니다.")
         }
-        var top: CGFloat = 42
-        var empty = localized("No work recorded for this hour.", "이 시간대에 기록된 업무가 없습니다.")
+        let top: CGFloat = 42
+        var empty = hour.rest > 0
+            ? localized("Break time", "휴식 시간") + "  ·  " + durationText(hour.rest)
+            : localized("No work recorded for this hour.", "이 시간대에 기록된 업무가 없습니다.")
         if history {
-            let visible = selected.map { index -> [Span] in
-                let slot = data.interval(index)
-                return spans.filter { $0.start < slot.end && $0.end > slot.start }
-            } ?? spans
+            let visible = selected.map(data.spans(in:)) ?? spans
             if selected != nil {
-                footer = localized("The timeline shows full sessions that overlap the selected hour.",
+                footer = localized("Sessions show their full duration, including time outside the selected hour.",
                                    "선택한 시간대에 걸쳐 있는 세션은 전체 구간이 표시됩니다.")
             }
             empty = localized("No sessions recorded for this hour.", "이 시간대에 기록된 세션이 없습니다.")
@@ -463,17 +412,13 @@ private final class ReportPage: ReportCanvas {
                 sort.contentTintColor = .secondaryLabelColor
                 sort.autoresizingMask = .minXMargin
                 details.addSubview(sort)
-                let bar = FlowBar(frame: .init(x: 33, y: 44, width: width - 66, height: 12))
-                bar.autoresizingMask = .width
-                bar.configure(visible)
-                details.addSubview(bar)
-                top = 65
                 let rows = HistoryRows(frame: .init(x: 0, y: 0, width: width - 68, height: CGFloat(visible.count)*HistoryRows.height))
                 rows.populate(visible, reverse: reverse)
                 scroll.documentView = rows
                 let count = visible.count
                 let reverse = self.reverse
-                bar.select = { [weak rows] index in
+                chart?.onInspect = { [weak rows] span in
+                    guard let index = visible.firstIndex(of: span) else { return }
                     let row = reverse ? count - 1 - index : index
                     rows?.selection = row
                     rows?.scrollToVisible(.init(x: 0, y: CGFloat(row)*HistoryRows.height, width: 1,
@@ -631,7 +576,7 @@ final class WorkReport: NSWindow, NSWindowDelegate {
             default: break
             }
         }
-        if modifiers.isEmpty, let chart = (contentView as? ReportPage)?.chart,
+        if modifiers.isEmpty, let chart = (contentView as? ReportPage)?.chart, chart.acceptsFirstResponder,
            !(firstResponder is NSSegmentedControl), event.keyCode == 123 || event.keyCode == 124 {
             makeFirstResponder(chart)
             chart.step(event.keyCode == 123 ? -1 : 1)

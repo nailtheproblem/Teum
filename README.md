@@ -44,20 +44,22 @@ The downloadable app is ad-hoc signed and has no Apple notarization. If macOS bl
 | **10 More Minutes** | The next reminder comes ten minutes after the click. Follow-ups get more direct and use different wording if you close or miss a banner. |
 | **Take a Break** | A five-minute countdown begins. Select **End Break** to return early. |
 | Leave the Mac idle for five minutes | Teum counts the break from your last input. Work resumes in a new session. |
-| Lock the screen or put the Mac to sleep | The timer pauses. Sleep time is excluded from work. |
+| Lock the screen during work | When you unlock within two hours, Teum records the whole interval as a break. Longer locks and sleep on its own stay out of the totals. |
 
 ## Work report
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/report-dark.png">
-    <img src="docs/images/report-light.png" width="510" alt="Hourly work in green, breaks in orange and time by app, shown with sample data">
+    <img src="docs/images/report-light.png" width="510" alt="A horizontal timeline of work and breaks above a breakdown by app, shown with sample data">
   </picture>
 </p>
 
 Open **Work Report…** and click the date to pick a day. Dots mark days with recorded activity. The arrows beside the date move one day at a time. **Today** brings you back.
 
-Click or drag across the chart to filter apps, tasks and sessions by hour. Move between hours with the arrow keys, the buttons beside **Hourly activity** or a horizontal trackpad gesture. Press Esc to show the whole day and ⌘R to refresh. The report remembers its size when you close it. The screenshots use sample data.
+The **Activity timeline** shows the whole day above a closer view of the hours you worked. Select an hour to see all 60 minutes across the window. In **Sessions**, click a coloured segment in the lower strip to find its start, end and duration.
+
+Drag across the top strip, use the arrow keys or scroll sideways to move between hours. Press Esc to show the whole day and ⌘R to refresh. The report remembers its size when you close it. The screenshots use sample data.
 
 ## Privacy and limitations
 

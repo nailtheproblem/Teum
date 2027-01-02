@@ -173,7 +173,8 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         mini.orderFrontRegardless()
     }
 
-    @objc private func workspaceChanged(_ note: Notification) {
+    @objc func workspaceChanged(_ note: Notification) {
+        var lock: FocusSession.ScreenLockChange?
         switch note.name {
         case NSWorkspace.willSleepNotification: blockedBy.insert("sleep")
         case NSWorkspace.didWakeNotification: blockedBy.remove("sleep")
@@ -181,15 +182,23 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case NSWorkspace.screensDidWakeNotification: blockedBy.remove("display")
         case NSWorkspace.sessionDidResignActiveNotification: blockedBy.insert("session")
         case NSWorkspace.sessionDidBecomeActiveNotification: blockedBy.remove("session")
-        case .init("com.apple.screenIsLocked"): blockedBy.insert("lock")
-        case .init("com.apple.screenIsUnlocked"): blockedBy.remove("lock")
+        case .init("com.apple.screenIsLocked"):
+            if blockedBy.insert("lock").inserted, session.started || session.restEnd != nil || timerHistory.automaticRest {
+                lock = .locked
+            }
+        case .init("com.apple.screenIsUnlocked"):
+            if blockedBy.remove("lock") != nil { lock = .unlocked }
         default: break
         }
         if !blockedBy.isEmpty { reminder.hide() }
-        refresh()
+        refresh(lock: lock)
     }
 
-    private func refresh() {
+    private func refresh(lock: FocusSession.ScreenLockChange? = nil) {
+        // Display and sleep notifications can nest inside a single lock. Keep
+        // the first boundary until unlock so midnight and the two-hour cutoff
+        // are both settled once, without polling the locked session.
+        if session.lockStartedAt != nil && blockedBy.contains("lock") { return }
         let frontID = activity.frontApp()
         let name = frontID.flatMap { apps[$0] }
         let selected = name != nil && blockedBy.isEmpty
@@ -204,7 +213,7 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let wasExtended = session.hasReminded
         let outsideApp = loggingEnabled && blockedBy.isEmpty && !selected ? frontID : nil
         if session.advance(to: now, selected: selected, inputAt: inputAt,
-                           outsideApp: outsideApp, blocked: !blockedBy.isEmpty),
+                           outsideApp: outsideApp, blocked: !blockedBy.isEmpty, lock: lock),
            let prompt = session.reminderPrompt {
             showReminder(prompt, preview: false)
         } else if wasExtended && !session.hasReminded {
@@ -216,10 +225,12 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let day = work.today.start
             work.record(session, date: Date(), app: name, blocked: !blockedBy.isEmpty, inputAt: inputAt)
             let rolledOver = day != work.today.start
-            if rolledOver || (session.automaticRestStart != nil && workReport?.selectedDate != work.today.start) {
+            if rolledOver || lock == .unlocked ||
+                (session.automaticRestStart != nil && workReport?.selectedDate != work.today.start) {
                 workReport?.display(work.today)
             }
-            saveWork(force: rolledOver || !blockedBy.isEmpty || session.paused || session.automaticRestStart != nil)
+            saveWork(force: rolledOver || !blockedBy.isEmpty || session.paused ||
+                     session.automaticRestStart != nil || session.lockBreakStart != nil)
         }
         #if TEUM_WIDGET
         widget.publish(session, work: work)

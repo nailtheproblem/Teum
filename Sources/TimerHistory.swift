@@ -102,6 +102,10 @@ struct TimerHistory {
             availableSince = max(availableSince, finished)
         }
         if wasBlocked { availableSince = now }
+        if let start = session.lockBreakStart, wasBlocked {
+            mark(.rest, at: start)
+            mark(.inactive, at: now)
+        }
         // A lock can be the first observation at the five-minute deadline.
         // Confirm the unlocked part before closing it. Never backdate on wake.
         if let start = session.automaticRestStart, start >= availableSince, !wasBlocked {

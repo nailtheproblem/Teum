@@ -6,8 +6,10 @@ struct FocusSession {
     enum Phase: Equatable {
         case outside, waiting, measuring, paused, resting
     }
+    enum ScreenLockChange { case locked, unlocked }
 
     static let restLength: TimeInterval = 300
+    static let maximumLockBreak: TimeInterval = 2 * 3600
     static let extensionLength: TimeInterval = 10 * 60
     var goal: TimeInterval = 45 * 60
     var idleLimit: TimeInterval = 60
@@ -24,6 +26,9 @@ struct FocusSession {
     private(set) var lastInput: TimeInterval?
     // Set for one observation, even if the same sample starts a new session.
     private(set) var automaticRestStart: TimeInterval?
+    private(set) var lockStartedAt: TimeInterval?
+    // Published only on the unlock sample. An overlong lock contributes nothing.
+    private(set) var lockBreakStart: TimeInterval?
     private struct FollowUp {
         let prompt: ReminderPrompt
         var due: TimeInterval
@@ -88,9 +93,20 @@ struct FocusSession {
     /// its value can pause, start, reset or extend the movement clock.
     @discardableResult
     mutating func advance(to now: TimeInterval, selected: Bool, inputAt: TimeInterval?,
-                          outsideApp: String? = nil, blocked: Bool = false) -> Bool {
+                          outsideApp: String? = nil, blocked: Bool = false,
+                          lock: ScreenLockChange? = nil) -> Bool {
         automaticRestStart = nil
+        lockBreakStart = nil
         guard now >= time else { return false }
+        if lock == .locked, blocked, !paused, lockStartedAt == nil {
+            lockStartedAt = now
+        } else if lock == .unlocked, let start = lockStartedAt {
+            lockStartedAt = nil
+            if now > start {
+                if now - start <= Self.maximumLockBreak { lockBreakStart = start }
+                if started { reset() }
+            }
+        }
         let previous = time
         let wasSuspended = suspended
         let wasSelected = selectedFront

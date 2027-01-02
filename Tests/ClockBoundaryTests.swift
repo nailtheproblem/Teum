@@ -22,8 +22,9 @@ private struct Trace {
     }
 
     mutating func sample(_ time: Double, _ input: Double?, blocked: Bool = false,
-                         away: Bool = false, adjustment: Double = 0) {
-        if session.advance(to: time, selected: !blocked && !away, inputAt: input, blocked: blocked) {
+                         away: Bool = false, adjustment: Double = 0,
+                         lock: FocusSession.ScreenLockChange? = nil) {
+        if session.advance(to: time, selected: !blocked && !away, inputAt: input, blocked: blocked, lock: lock) {
             alerts.append(time)
         }
         timer.record(session, inputAt: input, blocked: blocked)
@@ -44,11 +45,126 @@ extension Tests {
         defer { try? FileManager.default.removeItem(at: folder) }
         testDisplayAndWork()
         testLockAtDeadline()
+        testScreenLockBreaks(folder)
         testWakeAcrossMidnight(folder)
         testMidnightReturn(folder)
         testSameDayRelaunch(folder)
         testClockCorrections(folder)
         testDateRevisitAndSkippedDays(folder)
+    }
+
+    private static func testScreenLockBreaks(_ folder: URL) {
+        let durations: [TimeInterval] = [0, 42, 180, 300, 7199.75, 7200, 7200.25, 12 * 3600]
+        for seconds in durations {
+            var clock = Trace(midnight: 13 * 3600)
+            clock.ledger.choose("Plan")
+            clock.sample(0, 0)
+            clock.sample(60, 60)
+            clock.sample(70, nil, blocked: true, lock: .locked)
+            checkReport(clock.ledger.today, work: 70, rest: 0, "Wait for the unlock")
+            let end = 70 + seconds
+            clock.sample(end, end, lock: .unlocked)
+            clock.sample(end, end, lock: .unlocked)
+            clock.sample(end + 15, end + 15)
+            let rest = seconds <= 7200 ? seconds : 0
+            checkReport(clock.ledger.today, work: 85, rest: rest, "Lock lasting \(seconds)")
+            check(clock.ledger.today.tasks["Plan"] == 85, "Screen locks never earn task credit")
+            check(clock.ring.rest == min(rest, 3585), "Only the visible part of a lock is in the ring")
+            if seconds > 0 {
+                check(clock.readings == [85 + rest, 85, 15], "Separate desk time, elapsed time and new stretch")
+                check(clock.ledger.today.spans.filter { $0.screenLock == true }.count == (rest > 0 ? 1 : 0),
+                      "Only qualifying locks receive a label")
+            }
+        }
+
+        var clock = Trace(midnight: 120, folder: folder)
+        clock.sample(0, 0)
+        clock.sample(60, 60)
+        clock.sample(90, nil, blocked: true, lock: .locked)
+        clock.sample(270, 269, lock: .unlocked)
+        check(clock.session.workCutoff == nil, "The unlock itself cannot reuse input from the locked screen")
+        clock.sample(272, 271)
+        clock.sample(300, 300)
+        let prior = clock.history!.load(clock.origin)
+        checkReport(prior, work: 90, rest: 30, "Lock before midnight")
+        checkReport(clock.ledger.today, work: 29, rest: 150, "Lock after midnight")
+        check(prior?.spans.last?.screenLock == true && clock.ledger.today.spans.first?.screenLock == true,
+              "Both sides of midnight keep the screen lock label")
+        let saved = clock.ledger.checkpoint(at: 300, force: true)!
+        let launch = clock.origin.addingTimeInterval(300)
+        let tomorrow = clock.calendar.date(byAdding: .day, value: 1, to: launch)!
+        var reopened = WorkLedger(data: saved, date: launch, calendar: clock.calendar, history: clock.history)
+        check(reopened.today == clock.ledger.today, "Screen lock duration survives a same-day relaunch")
+        let idle = FocusSession()
+        reopened.record(idle, date: launch, app: nil)
+        reopened.record(idle, date: tomorrow, app: nil)
+        check(!reopened.today.hasActivity && clock.history?.load(launch) == clock.ledger.today,
+              "The next rollover preserves the lock without another copy")
+        let history = WorkHistory(directory: folder.appendingPathComponent("late-launch"), calendar: clock.calendar)
+        let late = WorkLedger(data: saved, date: tomorrow, calendar: clock.calendar, history: history)
+        check(!late.today.hasActivity && history.load(launch) == clock.ledger.today,
+              "A later launch recovers the same report for its original date")
+
+        for duration in [7200.0, 7200.25] {
+            clock = Trace(midnight: 120, folder: folder)
+            clock.sample(0, 0)
+            clock.sample(30, nil, blocked: true, lock: .locked)
+            clock.sample(30 + duration, nil, lock: .unlocked)
+            let counted = duration == 7200
+            checkReport(clock.history?.load(clock.origin), work: 30, rest: counted ? 90 : 0,
+                        "Apply the lock limit before midnight splitting")
+            checkReport(clock.ledger.today, work: 0, rest: counted ? 7110 : 0, "Remainder on the unlock date")
+            if counted {
+                let hours = clock.ledger.today.hours
+                check(hours[0]?.rest == 3600 && hours[1]?.rest == 3510, "Split a two-hour lock by clock hour")
+            } else {
+                check(!clock.ledger.today.hasActivity, "An overlong lock does not create a calendar entry")
+            }
+        }
+
+        clock = Trace()
+        clock.sample(0, 0)
+        clock.sample(60, 60)
+        clock.session.beginRest()
+        clock.sample(60, nil)
+        clock.sample(90, nil, blocked: true, lock: .locked)
+        clock.sample(200, nil, lock: .unlocked)
+        check(clock.session.restEnd == 360, "A screen lock does not extend the manual countdown")
+        clock.sample(360, 360)
+        checkReport(clock.ledger.today, work: 60, rest: 300, "Lock inside a manual break")
+        check(clock.ring.rest == 300, "Manual and locked time never overlap")
+
+        clock = Trace()
+        clock.sample(0, 0)
+        clock.sample(60, 60)
+        clock.session.beginRest()
+        clock.sample(60, nil)
+        clock.sample(90, nil, blocked: true, lock: .locked)
+        clock.sample(500, 499, lock: .unlocked)
+        check(clock.session.restEnd == nil && clock.session.workCutoff == nil,
+              "An expired manual countdown cannot resume using lock-screen input")
+        checkReport(clock.ledger.today, work: 60, rest: 440, "Lock outlasts the manual countdown")
+        check(clock.readings == [500, 60, 0], "No overlap past the countdown deadline")
+
+        clock = Trace()
+        clock.sample(0, 0)
+        clock.sample(60, 60)
+        clock.sample(360, 60)
+        clock.sample(390, nil, blocked: true, lock: .locked)
+        clock.sample(510, nil, blocked: true, lock: .unlocked)
+        clock.sample(540, 540)
+        clock.sample(550, 550)
+        checkReport(clock.ledger.today, work: 70, rest: 450, "Unlock before display wake")
+        check(clock.ring.rest == 450, "Lock starts exactly at the preceding automatic break's end")
+
+        clock = Trace()
+        for t in stride(from: 0.0, through: 2700, by: 60) { clock.sample(t, t) }
+        clock.sample(2710, nil, blocked: true, lock: .locked)
+        for t in stride(from: 2752.0, through: 5452, by: 60) {
+            clock.sample(t, t, lock: t == 2752 ? .unlocked : nil)
+        }
+        check(clock.alerts == [2700, 5452], "Even a short deliberate lock restarts the 45-minute goal")
+        checkReport(clock.ledger.today, work: 5410, rest: 42, "Short lock following a reminder")
     }
 
     private static func checkReport(_ day: WorkLedger.Day?, work: Double, rest: Double, _ label: String) {

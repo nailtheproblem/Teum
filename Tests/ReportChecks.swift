@@ -133,9 +133,10 @@ import AppKit
         precondition(originalChart.selection == 8)
         arrow(123)
         precondition(originalChart.selection == 7)
-        let dragStart = 15 + (originalChart.bounds.width - 54) / 24 * 8.5
-        press(originalChart, x: dragStart, y: 72)
-        let dragEnd = originalChart.convert(.init(x: dragStart + (originalChart.bounds.width - 54) / 24, y: 72), to: nil)
+        let dragStart = originalChart.overview.width / 24 * 8.5
+        press(originalChart, x: dragStart, y: originalChart.overview.midY)
+        let dragEnd = originalChart.convert(.init(x: dragStart + originalChart.overview.width / 24,
+                                                  y: originalChart.overview.midY), to: nil)
         let drag = NSEvent.mouseEvent(with: .leftMouseDragged, location: dragEnd, modifierFlags: [],
                                       timestamp: 0, windowNumber: report.windowNumber,
                                       context: nil, eventNumber: 2, clickCount: 1, pressure: 1)!
@@ -162,9 +163,10 @@ import AppKit
             precondition(find(NSSegmentedControl.self).first?.selectedSegment == 2)
             let scroll = find(NSScrollView.self).first!
             precondition(scroll.documentView?.frame.width == size.width - 68 && scroll.bounds.height >= 45)
-            let bar = find(NSView.self).first { $0.accessibilityLabel() == "Work and breaks in chronological order" }!
-            precondition(bar.frame.width == size.width - 66)
-            press(bar, x: bar.bounds.maxX - 2, y: 4)
+            precondition(originalChart.detail.width == size.width - 68)
+            precondition(originalChart.detailRange == data.interval(9))
+            press(originalChart, x: originalChart.detail.midX, y: originalChart.detail.midY)
+            precondition(originalChart.selection == 9)
             precondition(action("Next hour").isEnabled)
         }
         report.setContentSize(originalSize)
@@ -224,11 +226,11 @@ import AppKit
         AppLanguage.current = .english
         report.translate()
         let chart = find(ActivityChart.self).first!
-        let x = 15 + (chart.bounds.width - 54) / 24 * 8.5
-        press(chart, x: x, y: 72)
+        let x = chart.overview.width / 24 * 8.5
+        press(chart, x: x, y: chart.overview.midY)
         precondition(chart.selection == 8 && labels().contains("42m") && !labels().contains("Google Chrome"))
         try save("selected")
-        press(chart, x: x, y: 72)
+        press(chart, x: x, y: chart.overview.midY)
         precondition(chart.selection == nil && labels().contains("Google Chrome"))
         precondition(chart.accessibilityPerformIncrement() && chart.selection == 8)
         precondition(chart.accessibilityPerformDecrement() && chart.selection == 7)
@@ -243,13 +245,15 @@ import AppKit
         try save("tasks")
         tab(2)
         try save("history")
-        let flow = find(NSView.self).first { $0.accessibilityLabel() == "Work and breaks in chronological order" }!
-        press(flow, x: 8, y: 5)
+        let flow = find(ActivityChart.self).first!
+        press(flow, x: 8, y: flow.detail.midY)
+        precondition(flow.selection == nil && find(NSScrollView.self).first!.contentView.bounds.minY == 0)
         let button = find(NSButton.self).first { $0.title == "Oldest" }!
         button.performClick(nil)
         precondition(find(NSButton.self).contains { $0.title == "Newest" })
         for i in 0..<210 { span(1, i % 2 == 0 ? .manual : .work, String(repeating: "Extended title ", count: 10)) }
         precondition(day.spans.count == 192 && ActivityDay(day).missing < 0.001)
+        precondition(ActivityDay(day).partialHours.contains(8), "Older hour totals lack exact placement")
         try snapshot("many", date)
         tab(1)
         try save("long-task")
@@ -258,12 +262,127 @@ import AppKit
         day.apps = ["Earlier version": 3300]
         try snapshot("legacy", date)
         precondition(labels().contains("Earlier version") && ActivityDay(day).missing == 3300)
+        let legacy = find(ActivityChart.self).first!
+        legacy.step(1)
+        precondition(legacy.selection == nil && !legacy.acceptsFirstResponder)
+
+        // An actual ledger with a short screen lock and a separate, untracked gap.
+        let origin = morning.addingTimeInterval(6 * 3600)
+        var ledger = WorkLedger(date: origin)
+        var session = FocusSession()
+        func sample(_ t: Double, _ event: FocusSession.ScreenLockChange? = nil) {
+            let blocked = event == .locked
+            let input = blocked ? nil : t
+            session.advance(to: t, selected: !blocked, inputAt: input, blocked: blocked, lock: event)
+            ledger.record(session, date: origin.addingTimeInterval(t), app: blocked ? nil : "T3 Code",
+                          blocked: blocked, inputAt: input)
+        }
+        for t in stride(from: 0.0, through: 1440, by: 60) { sample(t) }
+        sample(1500, .locked)
+        sample(1680, .unlocked)
+        for t in stride(from: 1740.0, through: 3600, by: 60) { sample(t) }
+        day = ledger.today
+        date = origin.addingTimeInterval(3600)
+        report.display(day, asOf: date)
+        let timeline = find(ActivityChart.self).first!
+        let locked = day.spans[1]
+        precondition(locked.screenLock == true && locked.seconds == 180)
+        precondition(timeline.detailRange.duration == 3600 && timeline.detailRange.start == origin)
+        let middle = CGFloat(26.5 / 60) * timeline.detail.width
+        press(timeline, x: middle, y: timeline.detail.midY)
+        precondition(timeline.selection == 14)
+        let rect = timeline.rect(for: DateInterval(start: locked.start, end: locked.end),
+                                 in: timeline.detailRange, track: timeline.detail)!
+        precondition(abs(rect.minX - timeline.detail.width * 25 / 60) < 0.001)
+        precondition(abs(rect.width - timeline.detail.width * 3 / 60) < 0.001)
+        let tip = timeline.view(timeline, stringForToolTip: 0, point: .init(x: middle, y: rect.midY), userData: nil)
+        precondition(tip.contains("14:25 – 14:28") && tip.contains("Screen lock break") && tip.contains("3m"))
+        precondition(timeline.accessibilityValueDescription()?.contains("Break 3m") == true)
+        tab(2)
+        precondition(labels().contains("Screen lock break") && labels().contains("14:25 – 14:28"))
+        try save("lock-break")
+        AppLanguage.current = .korean
+        report.translate()
+        precondition(labels().contains("화면 잠금 휴식") && labels().contains("3분"))
+        try save("lock-break-ko")
+        let position = report.frame.origin
+        for screen in NSScreen.screens {
+            let area = screen.visibleFrame
+            report.setFrameOrigin(.init(x: area.midX - report.frame.width / 2, y: area.midY - report.frame.height / 2))
+            let view = find(ActivityChart.self).first!
+            let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let scale = CGFloat(bitmap.pixelsWide) / view.bounds.width
+            let y = Int((view.detail.minY + 4) * scale)
+            // Sample the bar above the captions. A screen lock is brown, both
+            // neighbouring intervals green. No assumption about display scale.
+            for minute in [24, 26, 29] {
+                let x = Int(CGFloat(minute) * view.detail.width * scale / 60)
+                let color = bitmap.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+                precondition((color.redComponent > color.greenComponent) == (minute == 26),
+                             "Lock break placement at \(minute) minutes, \(scale)×")
+            }
+            try save("lock-break-ko-\(Int(scale))x")
+        }
+        report.setFrameOrigin(position)
+        try snapshot("lock-break-ko-dark", date, dark: true)
+        AppLanguage.current = .english
+        report.translate()
+        report.cancelOperation(nil)
+        date = date.addingTimeInterval(3600)
+        span(20, .work)
+        try snapshot("timeline-gap", date)
+        let gap = ActivityDay(day)
+        precondition(gap.activeRange.duration == 3 * 3600 && gap.hours[15].rest == 0)
+        precondition(gap.span(at: origin.addingTimeInterval(5400)) == nil, "No invented break in a blank hour")
+        precondition(gap.span(at: locked.end)?.kind == .work, "The return belongs to work")
+        AppLanguage.current = .korean
+        try snapshot("timeline-overview-ko", date)
+        let overview = find(ActivityChart.self).first!
+        press(overview, x: overview.overview.width * 14.5 / 24, y: overview.overview.midY)
+        precondition(overview.selection == 14 && labels().contains("화면 잠금 휴식"))
+        try save("timeline-detail-ko")
+        try snapshot("timeline-detail-dark-ko", date, dark: true)
+        report.cancelOperation(nil)
+        AppLanguage.current = .english
+
+        // An unselected app can keep desk time running across an entire
+        // hour with zero credited work, even within a single saved session.
+        ledger = WorkLedger(date: morning)
+        session = FocusSession()
+        for minute in 0...170 {
+            let selected = minute < 45 || minute >= 130
+            let t = Double(minute * 60)
+            session.advance(to: t, selected: selected, inputAt: t)
+            ledger.record(session, date: morning.addingTimeInterval(t), app: selected ? "Editor" : nil, inputAt: t)
+        }
+        day = ledger.today
+        let mixed = ActivityDay(day)
+        precondition(day.spans.count == 1 && day.spans[0].includesGaps)
+        precondition(mixed.spans(in: 8) == day.spans && mixed.spans(in: 10) == day.spans)
+        precondition(mixed.spans(in: 9).isEmpty && mixed.span(at: morning.addingTimeInterval(5400)) == nil)
+        try snapshot("timeline-mixed", morning.addingTimeInterval(170 * 60))
+        let partial = find(ActivityChart.self).first!
+        partial.choose(9)
+        precondition(labels().contains("No sessions recorded for this hour."))
+        partial.choose(10)
+        precondition(labels().contains("08:00 – 10:50"))
+
+        var eastern = Calendar(identifier: .gregorian)
+        eastern.timeZone = TimeZone(identifier: "America/New_York")!
+        for (month, number, hours) in [(3, 8, 23), (11, 1, 25)] {
+            let start = eastern.date(from: .init(year: 2026, month: month, day: number))!
+            let local = ActivityDay(WorkLedger.Day(start: start), calendar: eastern)
+            precondition(local.dayRange.duration == TimeInterval(hours * 3600) && local.hours.count == hours)
+            precondition(local.interval(hours - 1).end == local.dayRange.end)
+            precondition(local.hour(at: local.dayRange.end.addingTimeInterval(-1)) == hours - 1)
+        }
         var refreshed = false
         report.onRefresh = { refreshed = true }
         find(NSButton.self).first { $0.toolTip == localized("Refresh (⌘R)", "새로고침 (⌘R)") }!.performClick(nil)
         precondition(refreshed)
         report.close()
-        print("WorkReport: hourly keys, buttons, drag and scroll, resize, calendar, archived reports, sorting and refresh")
+        print("WorkReport: timelines, lock break pixels, hour zoom, keys, drag and scroll, resize, calendar, archives and refresh")
     }
 
     @MainActor private static func checkReminderLayouts() throws {
