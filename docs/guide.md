@@ -41,6 +41,8 @@ Choose **Settings… → Mini timer** to change the digits. After 50 minutes at 
 
 Switching displays preserves the timer and the next reminder. The first two totals start over when you reset the timer or relaunch Teum. Both exclude pauses, sleep on its own, locks over two hours and waits for a new session. Only elapsed time includes shorter screen lock breaks. A break countdown temporarily takes over the display in every mode.
 
+At 100 minutes the mini timer widens to leave space between the ring and the digits. It returns to its compact width for shorter readings and break countdowns.
+
 The clock ring reads clockwise from the top. One turn covers the last 60 minutes. Mint marks activity, brown marks manual and confirmed automatic breaks, and pale tan marks observed input gaps that have yet to qualify as a break. Grey indicates untracked time. A 10-minute break fills one sixth of the ring. Hover for the durations, or open the menu to check progress towards the next reminder. The ring works with work tracking off and stays in memory only.
 
 ## When you keep working

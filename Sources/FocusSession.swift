@@ -37,6 +37,10 @@ struct FocusSession {
     private var followUp: FollowUp?
 
     var started: Bool { lastInput != nil || elapsed > 0 }
+    func canStartLockBreak(automaticRest: Bool) -> Bool {
+        !paused && (started || restEnd != nil || automaticRest)
+    }
+
     // Only this part of an input gap is still eligible for reclassification.
     var pendingRestStart: TimeInterval? { lastInput.map { max($0, lastWake) } }
     var workCutoff: TimeInterval? {

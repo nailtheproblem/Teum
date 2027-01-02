@@ -34,6 +34,7 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var timer: Timer?
     private var timerHistory = TimerHistory()
     private var blockedBy = Set<String>()
+    private var lockEligible = false
     private let reminder = Reminder()
     let menu = NSMenu()
     private let appMenu = NSMenu()
@@ -174,6 +175,11 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func workspaceChanged(_ note: Notification) {
+        // Display sleep can close an automatic break just before macOS reports
+        // the lock. Keep eligibility across that boundary, never its timestamp.
+        if blockedBy.isEmpty {
+            lockEligible = session.canStartLockBreak(automaticRest: timerHistory.automaticRest)
+        }
         var lock: FocusSession.ScreenLockChange?
         switch note.name {
         case NSWorkspace.willSleepNotification: blockedBy.insert("sleep")
@@ -183,14 +189,16 @@ final class TeumApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case NSWorkspace.sessionDidResignActiveNotification: blockedBy.insert("session")
         case NSWorkspace.sessionDidBecomeActiveNotification: blockedBy.remove("session")
         case .init("com.apple.screenIsLocked"):
-            if blockedBy.insert("lock").inserted, session.started || session.restEnd != nil || timerHistory.automaticRest {
+            if blockedBy.insert("lock").inserted, lockEligible {
                 lock = .locked
+                lockEligible = false
             }
         case .init("com.apple.screenIsUnlocked"):
             if blockedBy.remove("lock") != nil { lock = .unlocked }
         default: break
         }
-        if !blockedBy.isEmpty { reminder.hide() }
+        if blockedBy.isEmpty { lockEligible = false }
+        else { reminder.hide() }
         refresh(lock: lock)
     }
 

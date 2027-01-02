@@ -504,6 +504,52 @@ struct AppChecks {
         time += 300
         event(unlock)
         precondition(delegate.work.today == saved && mini.clock.historyRing.rest == 180)
+
+        // A display or session notification can close an automatic break
+        // before the lock arrives. Only the actual lock adds more rest.
+        refresh()
+        select(root, "Resume Timer")
+        for (sleep, wake) in [
+            (NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification),
+            (NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification),
+            (NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification)
+        ] {
+            idle = 0
+            select(root, "Reset Timer")
+            time += 45
+            refresh()
+            idle = 310
+            time += idle
+            refresh()
+            precondition(delegate.work.automaticRest && mini.clock.historyRing.rest == 310)
+            let count = delegate.work.today.spans.filter { $0.screenLock == true }.count
+            event(sleep)
+            time += 1
+            event(lock)
+            precondition(delegate.session.lockStartedAt == time)
+            time += 60
+            event(unlock)
+            time += 3
+            idle = 0
+            event(wake)
+            let afterWake = delegate.work.today.spans.filter { $0.screenLock == true }
+            precondition(afterWake.count == count + 1 && afterWake.last?.seconds == 60)
+            precondition(mini.clock.historyRing.rest == 370 && delegate.session.elapsed == 0)
+        }
+
+        // Waking without a lock or new input must discard the earlier eligibility.
+        idle = 310
+        time += idle
+        refresh()
+        precondition(delegate.work.automaticRest)
+        event(NSWorkspace.screensDidSleepNotification)
+        time += 60
+        event(NSWorkspace.screensDidWakeNotification)
+        let afterSleep = delegate.work.today
+        event(lock)
+        time += 60
+        event(unlock)
+        precondition(delegate.work.today == afterSleep && !delegate.session.started)
         let display = CGRect(x: 360, y: -900, width: 1440, height: 900)
         let banner = CGRect(x: 1420, y: -850, width: 360, height: 80)
         precondition(BannerWindows.matches(banner, layer: 23, on: display))
